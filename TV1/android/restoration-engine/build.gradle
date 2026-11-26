@@ -1,0 +1,57 @@
+plugins { id 'com.android.library' }
+android {
+    namespace 'vn.tv1.restoration'
+    compileSdk 35
+    defaultConfig { minSdk 29 }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += 'tflite' }
+}
+dependencies {
+    implementation 'com.google.ai.edge.litert:litert:1.4.2'
+    implementation 'com.google.ai.edge.litert:litert-gpu:1.4.2'
+    implementation 'com.google.ai.edge.litert:litert-gpu-api:1.4.2'
+}
+
+def generatedAssets = layout.buildDirectory.dir('generated/instructir-assets')
+def stageInstructirAssets = tasks.register('stageInstructirAssets', Copy) {
+    doFirst {
+        if (!file('../../instructir-7d-fp32.tflite').isFile()) {
+            throw new GradleException('Missing TV1/instructir-7d-fp32.tflite. Run TV1/export.py first.')
+        }
+        ['denoising', 'deraining', 'dehazing', 'deblurring', 'low_light'].each { name ->
+            def embedding = file("../../embeddings/${name}.bin")
+            if (!embedding.isFile() || embedding.length() != 1024) {
+                throw new GradleException("Missing or invalid embedding: ${embedding}")
+            }
+        }
+    }
+    from('../../instructir-7d-fp32.tflite') { into 'instructir' }
+    from('../../embeddings') { into 'instructir' }
+    into generatedAssets
+}
+android.sourceSets.main.assets.srcDir(generatedAssets)
+tasks.named('preBuild').configure { dependsOn(stageInstructirAssets) }
+
+android.defaultConfig.testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+dependencies {
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
+def referenceAssets = layout.buildDirectory.dir('generated/instructir-test-assets')
+def stageReferenceAssets = tasks.register('stageReferenceAssets', Copy) {
+    doFirst {
+        ['denoising', 'deraining', 'dehazing', 'deblurring', 'low_light'].each { name ->
+            if (!file("../../results/${name}_pytorch.f32").isFile() || !file("../../results/${name}_input.png").isFile() ||
+                !file("../../results/${name}_tiled_pytorch.f32").isFile() || !file("../../results/${name}_full_input.png").isFile()) {
+                throw new GradleException('Missing references. Run TV1/baseline.py and TV1/compare_tiled.py first.')
+            }
+        }
+    }
+    from('../../results') { include '*_input.png', '*_pytorch.f32'; into 'references' }
+    into referenceAssets
+}
+android.sourceSets.androidTest.assets.srcDir(referenceAssets)
+tasks.matching { it.name == 'preDebugAndroidTestBuild' }.configureEach { dependsOn(stageReferenceAssets) }
