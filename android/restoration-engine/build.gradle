@@ -18,18 +18,18 @@ dependencies {
 def generatedAssets = layout.buildDirectory.dir('generated/instructir-assets')
 def stageInstructirAssets = tasks.register('stageInstructirAssets', Copy) {
     doFirst {
-        if (!file('../../instructir-7d-fp32.tflite').isFile()) {
-            throw new GradleException('Missing TV1/instructir-7d-fp32.tflite. Run TV1/export.py first.')
+        if (!file('../../models/restoration/instructir-7d-fp32.tflite').isFile()) {
+            throw new GradleException('Missing models/restoration/instructir-7d-fp32.tflite. Run tools/restoration/export.py first.')
         }
         ['denoising', 'deraining', 'dehazing', 'deblurring', 'low_light'].each { name ->
-            def embedding = file("../../embeddings/${name}.bin")
+            def embedding = file("../../models/restoration/embeddings/${name}.bin")
             if (!embedding.isFile() || embedding.length() != 1024) {
                 throw new GradleException("Missing or invalid embedding: ${embedding}")
             }
         }
     }
-    from('../../instructir-7d-fp32.tflite') { into 'instructir' }
-    from('../../embeddings') { into 'instructir' }
+    from('../../models/restoration/instructir-7d-fp32.tflite') { into 'instructir' }
+    from('../../models/restoration/embeddings') { into 'instructir' }
     into generatedAssets
 }
 android.sourceSets.main.assets.srcDir(generatedAssets)
@@ -44,13 +44,13 @@ def referenceAssets = layout.buildDirectory.dir('generated/instructir-test-asset
 def stageReferenceAssets = tasks.register('stageReferenceAssets', Copy) {
     doFirst {
         ['denoising', 'deraining', 'dehazing', 'deblurring', 'low_light'].each { name ->
-            if (!file("../../results/${name}_pytorch.f32").isFile() || !file("../../results/${name}_input.png").isFile() ||
-                !file("../../results/${name}_tiled_pytorch.f32").isFile() || !file("../../results/${name}_full_input.png").isFile()) {
-                throw new GradleException('Missing references. Run TV1/baseline.py and TV1/compare_tiled.py first.')
+            if (!file("../../results/restoration/${name}_pytorch.f32").isFile() || !file("../../results/restoration/${name}_input.png").isFile() ||
+                !file("../../results/restoration/${name}_tiled_pytorch.f32").isFile() || !file("../../results/restoration/${name}_full_input.png").isFile()) {
+                throw new GradleException('Missing references. Run tools/restoration/baseline.py and tools/restoration/compare_tiled.py first.')
             }
         }
     }
-    from('../../results') { include '*_input.png', '*_pytorch.f32'; into 'references' }
+    from('../../results/restoration') { include '*_input.png', '*_pytorch.f32'; into 'references' }
     into referenceAssets
 }
 android.sourceSets.androidTest.assets.srcDir(referenceAssets)

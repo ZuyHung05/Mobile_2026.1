@@ -1,19 +1,19 @@
-# TV1 Restoration Demo
+# restoration engine Restoration Demo
 
 Demo Android độc lập để nghiệm thu `restoration-engine`. Ứng dụng dùng model và năm embedding hiện có, chạy inference trên worker thread, hiển thị ảnh đầu vào/đầu ra, số patch, backend, lý do fallback và thời gian từ lúc khởi tạo engine đến khi hoàn tất inference. GPU delegate có thể chạy một phần graph trên CPU; thông tin trên giao diện cho biết delegate được gắn, còn phân vùng graph cần xem log thiết bị. Emulator SwiftShader hiện báo GPU không tương thích, AUTO sẽ chọn CPU.
 
 ## Build, cài và mở
 
-Giữ cấu trúc `TV1/android/demo-app`, `TV1/android/restoration-engine`, `TV1/instructir-7d-fp32.tflite` và `TV1/embeddings`. Cần Android SDK Platform 35, Build-Tools 34.0.0, JDK 17 và emulator Android 10 / API 29 trở lên. Từ thư mục `TV1/android`:
+Giữ cấu trúc `android/demo`, `android/restoration-engine`, `models/restoration/instructir-7d-fp32.tflite` và `models/restoration/embeddings`. Cần Android SDK Platform 35, Build-Tools 34.0.0, JDK 17 và emulator Android 10 / API 29 trở lên. Từ thư mục `android`:
 
 ```bash
 export ANDROID_HOME="$HOME/Library/Android/sdk"
-./gradlew -p demo-app :app:assembleDebug
-"$ANDROID_HOME/platform-tools/adb" -s emulator-5554 install -r demo-app/app/build/outputs/apk/debug/app-debug.apk
+./gradlew -p demo :app:assembleDebug
+"$ANDROID_HOME/platform-tools/adb" -s emulator-5554 install -r demo/app/build/outputs/apk/debug/app-debug.apk
 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 shell am start -n vn.tv1.demo/.MainActivity
 ```
 
-APK debug ở `TV1/android/demo-app/app/build/outputs/apk/debug/app-debug.apk`. Package ứng dụng là `vn.tv1.demo`, tách khỏi `restoration-engine` và app TV3.
+APK debug ở `android/demo/app/build/outputs/apk/debug/app-debug.apk`. Package ứng dụng là `vn.tv1.demo`, tách khỏi `restoration-engine` và app ứng dụng Android.
 
 ## Cách sử dụng
 

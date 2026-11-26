@@ -7,8 +7,8 @@ import sys
 
 os.environ.setdefault('HF_HUB_OFFLINE', '1')
 os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')
-ROOT = Path(__file__).resolve().parent
-REPO = ROOT.parent / 'InstructIR'
+ROOT = Path(__file__).resolve().parents[2]
+REPO = ROOT / 'InstructIR'
 sys.path.insert(0, str(REPO))
 import numpy as np
 from PIL import Image
@@ -37,8 +37,8 @@ def main():
     head = LMHead(384, 256, 7).eval()
     head.load_state_dict(torch.load(REPO / 'models/lm_instructir-7d.pt', map_location='cpu', weights_only=True), strict=True)
     language = LanguageModel(cfg['llm']['model']).eval()
-    (ROOT / 'embeddings').mkdir(exist_ok=True)
-    (ROOT / 'results').mkdir(exist_ok=True)
+    (ROOT / 'models/restoration/embeddings').mkdir(parents=True, exist_ok=True)
+    (ROOT / 'results/restoration').mkdir(parents=True, exist_ok=True)
     manifest = {'torch': torch.__version__, 'cases': {}}
     for name, (relative, prompt) in CASES.items():
         path = REPO / relative
@@ -50,7 +50,7 @@ def main():
         with torch.inference_mode():
             embedding, _ = head(language(prompt))
             vector = embedding.numpy().astype('<f4')
-            embpath = ROOT / 'embeddings' / (name + '.bin')
+            embpath = ROOT / 'models/restoration/embeddings' / (name + '.bin')
             embpath.write_bytes(vector.tobytes())
             saved = np.frombuffer(embpath.read_bytes(), dtype='<f4').copy().reshape(1, 256)
             assert np.array_equal(vector, saved) and np.isfinite(saved).all()
@@ -63,15 +63,15 @@ def main():
             full_tensor = torch.from_numpy(rgb.copy().astype(np.float32) / 255).permute(2, 0, 1).unsqueeze(0)
             full = model(full_tensor, torch.from_numpy(saved)).squeeze(0).permute(1, 2, 0).numpy()
             assert full.shape == rgb.shape and np.isfinite(full).all()
-        np.save(ROOT / 'results' / (name + '_pytorch.npy'), raw)
-        (ROOT / 'results' / (name + '_pytorch.f32')).write_bytes(raw.astype('<f4').tobytes())
-        np.save(ROOT / 'results' / (name + '_full_pytorch.npy'), full)
-        Image.fromarray(np.rint(np.clip(full, 0, 1) * 255).astype(np.uint8)).save(ROOT / 'results' / (name + '_full_pytorch.png'))
-        Image.fromarray(patch).save(ROOT / 'results' / (name + '_input.png'))
-        Image.fromarray(np.rint(np.clip(raw, 0, 1) * 255).astype(np.uint8)).save(ROOT / 'results' / (name + '_pytorch.png'))
+        np.save(ROOT / 'results/restoration' / (name + '_pytorch.npy'), raw)
+        (ROOT / 'results/restoration' / (name + '_pytorch.f32')).write_bytes(raw.astype('<f4').tobytes())
+        np.save(ROOT / 'results/restoration' / (name + '_full_pytorch.npy'), full)
+        Image.fromarray(np.rint(np.clip(full, 0, 1) * 255).astype(np.uint8)).save(ROOT / 'results/restoration' / (name + '_full_pytorch.png'))
+        Image.fromarray(patch).save(ROOT / 'results/restoration' / (name + '_input.png'))
+        Image.fromarray(np.rint(np.clip(raw, 0, 1) * 255).astype(np.uint8)).save(ROOT / 'results/restoration' / (name + '_pytorch.png'))
         manifest['cases'][name] = {'image': relative, 'sha256': digest(path), 'size': list(rgb.shape[:2]), 'prompt': prompt, 'embedding_sha256': digest(embpath), 'embedding_norm': float(np.linalg.norm(saved)), 'patch_xy': [x, y], 'output_shape': list(raw.shape), 'finite': bool(np.isfinite(raw).all()), 'direct_equals_saved': True}
         print(name, manifest['cases'][name], flush=True)
-    (ROOT / 'results/manifest.json').write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + '\n')
+    (ROOT / 'results/restoration/manifest.json').write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + '\n')
 
 if __name__ == '__main__':
     main()

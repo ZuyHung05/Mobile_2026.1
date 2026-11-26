@@ -21,7 +21,7 @@ if [ "$("$ADB" -s "$TV1_SERIAL" shell getprop ro.kernel.qemu | tr -d '\r')" = 1 
     exit 2
 fi
 TV1_RUN_ID=$(date '+%Y%m%d_%H%M%S')
-TV1_OUTPUT="$TV1_DIR/results/real_device_$TV1_RUN_ID"
+TV1_OUTPUT="$TV1_DIR/results/restoration/real_device_$TV1_RUN_ID"
 mkdir -p "$TV1_OUTPUT"
 export ANDROID_HOME
 export ANDROID_SERIAL="$TV1_SERIAL"

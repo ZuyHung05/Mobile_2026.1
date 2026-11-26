@@ -21,9 +21,7 @@ local.properties
 *.zip
 data/
 datasets/
-/TV1/results/
-/TV1/delivery/
-/TV1/docs/
+/results/
 .env
 .env.*
 !.env.example

@@ -2,8 +2,8 @@
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parent
-REPO = ROOT.parent / 'InstructIR'
+ROOT = Path(__file__).resolve().parents[2]
+REPO = ROOT / 'InstructIR'
 sys.path.insert(0, str(REPO))
 import torch
 import yaml
@@ -26,7 +26,7 @@ def main():
     example = (torch.zeros(1, 256, 256, 3), torch.zeros(1, 256))
     with torch.inference_mode():
         edge = litert_torch.convert(model, example)
-    edge.export(str(ROOT / 'instructir-7d-fp32.tflite'))
+    edge.export(str(ROOT / 'models/restoration/instructir-7d-fp32.tflite'))
 
 if __name__ == '__main__':
     main()

@@ -1,4 +1,6 @@
-# TV2 — YOLO Engine & Evaluation
+# YOLO Engine & Evaluation
+
+**Phụ trách: TV2** — phát triển YOLO detection, segmentation và đánh giá mAP.
 
 ## 1. Overview dự án
 
@@ -9,16 +11,16 @@ Nhóm triển khai InstructIR-7D pretrained trên Android, không training hoặ
 - Chạy YOLO Detection và Segmentation độc lập để đánh giá mAP trước/sau khôi phục.
 - Kiểm tra CPU/GPU/Hybrid thực tế; warm-up 5 lần, đo 50 lần và hiển thị thời gian trung bình trên app.
 
-**Phân công:** TV1 phụ trách Restoration Engine; TV2 phụ trách YOLO và đánh giá; TV3 phụ trách giao diện, tích hợp và benchmark. TV2 và TV3 có thể làm song song sau khi thống nhất API. TV3 cần module TV2 để tích hợp thật, nhưng có thể làm UI bằng mock trước. TV2 không cần chờ UI của TV3.
+YOLO và ứng dụng Android có thể phát triển song song sau khi thống nhất API. Giao diện có thể dùng mock trong lúc chờ YOLO; nghiệm thu tích hợp cần engine thật.
 
-## 2. TV1 đã làm gì?
+## 2. Restoration engine hiện có
 
 - Sử dụng checkpoint 7D gốc, convert thành TFLite FP32 và chuẩn bị 5 text embedding cố định.
 - Xây dựng Restoration Engine Java (gọi được từ Kotlin), chia patch 256×256, overlap/blending và ghép ảnh đúng kích thước.
 - Đã build Android Library (AAR), kiểm thử CPU trên Emulator ARM64 cho cả 5 tác vụ và ảnh nhiều patch; output tương đương PyTorch trên các ca thử.
 - Đã kiểm thử tích hợp source module và AAR vào ứng dụng độc lập. GPU, bộ nhớ và độ ổn định trên điện thoại thật vẫn PENDING.
 
-TV2 sử dụng ảnh đầu vào và ảnh đã khôi phục từ TV1; không cần sửa model hoặc logic restoration. Các ảnh desktop có thể dùng phát triển sơ bộ, nhưng kết quả cuối phải được tạo và đánh giá trên Android.
+YOLO sử dụng ảnh đầu vào và ảnh đã khôi phục từ restoration engine; không cần sửa model hoặc logic restoration. Các ảnh desktop có thể dùng phát triển sơ bộ, nhưng kết quả cuối phải được tạo và đánh giá trên Android.
 
 ## 3. Nhiệm vụ và nghiệm thu từng bước
 
@@ -28,9 +30,9 @@ TV2 sử dụng ảnh đầu vào và ảnh đã khôi phục từ TV1; không c
 | 2. Deploy model | Export TFLite hoặc dùng model tương thích Android có nguồn rõ ràng. Đối chiếu với YOLO gốc. | Hai model nạp và inference được trên Android CPU; kết quả trên ảnh mẫu phù hợp baseline. |
 | 3. Detection Engine | Xử lý input, inference, decode class/confidence/box, NMS nếu cần; quy đổi tọa độ về ảnh gốc. | API `detect(image)` trả danh sách box/class/confidence; test ảnh mẫu trên Android. |
 | 4. Segmentation Engine | Xử lý input, inference và decode instance masks; quy đổi mask về ảnh gốc. | API `segment(image)` trả class/confidence/mask đúng kích thước và vị trí; test độc lập trên Android. |
-| 5. Dataset | Phối hợp TV1 chọn vài ảnh test mỗi degradation; chuẩn bị ground truth box và mask, class mapping và manifest. | Có ảnh đủ 5 loại, nhãn hợp lệ cho tập tính mAP, ID và kích thước ảnh truy vết được. |
+| 5. Dataset | Phối hợp chọn vài ảnh test mỗi degradation; chuẩn bị ground truth box và mask, class mapping và manifest. | Có ảnh đủ 5 loại, nhãn hợp lệ cho tập tính mAP, ID và kích thước ảnh truy vết được. |
 | 6. Evaluation Engine | Chạy cùng YOLO trên ảnh trước/sau restoration; tính box mAP và mask mAP riêng trên tập có nhãn. | Tính mAP thực tế trên Android, kiểm tra metric bằng ca biết trước hoặc đối chiếu evaluator tham chiếu; có bảng trước/sau theo loại suy thoái và tổng hợp. |
-| 7. Bàn giao | Đóng gói module, model, dataset, API và hướng dẫn sử dụng. | Build/test độc lập thành công; TV3 có thể tích hợp mà không sửa logic YOLO. |
+| 7. Bàn giao | Đóng gói module, model, dataset, API và hướng dẫn sử dụng. | Build/test độc lập thành công; ứng dụng Android có thể tích hợp mà không sửa logic YOLO. |
 
 ### Lưu ý về dataset và đánh giá
 
@@ -40,10 +42,10 @@ TV2 sử dụng ảnh đầu vào và ảnh đã khôi phục từ TV1; không c
 
 ## 4. API và phạm vi code
 
-- Sở hữu `TV2/` và `android/yolo-engine/` (đường dẫn đề xuất, thống nhất với project hiện tại).
-- API đề xuất: `detect(Bitmap)`, `segment(Bitmap)`, `evaluateDetection(samples)`, `evaluateSegmentation(samples)`; thống nhất kiểu kết quả, lỗi và lifecycle với TV3 trước khi code.
-- Evaluation nhận cặp ảnh trước/sau và ground truth; TV3 điều phối gọi TV1 để tạo ảnh khôi phục trên Android. TV2 có thể dùng cặp ảnh cố định để test độc lập.
-- Không sửa `restoration-engine`, UI hoặc benchmark. Thay đổi cấu hình Gradle chung phải trao đổi với TV3; dùng branch `feature/yolo`.
+- Sở hữu `tools/yolo/` và `android/yolo-engine/` (đường dẫn đề xuất, thống nhất với project hiện tại).
+- API đề xuất: `detect(Bitmap)`, `segment(Bitmap)`, `evaluateDetection(samples)`, `evaluateSegmentation(samples)`; thống nhất kiểu kết quả, lỗi và lifecycle với ứng dụng Android trước khi code.
+- Evaluation nhận cặp ảnh trước/sau và ground truth; ứng dụng Android điều phối gọi restoration engine để tạo ảnh khôi phục trên Android. YOLO có thể dùng cặp ảnh cố định để test độc lập.
+- Không sửa `restoration-engine`, UI hoặc benchmark. Thay đổi cấu hình Gradle chung phải trao đổi với người phụ trách ứng dụng; dùng branch `feature/yolo`.
 
 ## 5. Bàn giao cuối cùng
 

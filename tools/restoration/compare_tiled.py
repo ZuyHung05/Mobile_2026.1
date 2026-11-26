@@ -9,8 +9,8 @@ import torch
 import yaml
 from ai_edge_litert.interpreter import Interpreter
 
-ROOT = Path(__file__).resolve().parent
-REPO = ROOT.parent / 'InstructIR'
+ROOT = Path(__file__).resolve().parents[2]
+REPO = ROOT / 'InstructIR'
 sys.path.insert(0, str(REPO))
 from models.instructir import create_model
 
@@ -48,11 +48,11 @@ def main():
     cfg = yaml.safe_load((REPO / 'configs/eval5d.yml').read_text())['model']
     model = create_model(cfg['in_ch'], cfg['width'], cfg['enc_blks'], cfg['middle_blk_num'], cfg['dec_blks'], cfg['textdim']).eval()
     model.load_state_dict(torch.load(REPO / 'models/im_instructir-7d.pt', map_location='cpu', weights_only=True), strict=True)
-    interpreter = Interpreter(model_path=str(ROOT / 'instructir-7d-fp32.tflite'), num_threads=4)
+    interpreter = Interpreter(model_path=str(ROOT / 'models/restoration/instructir-7d-fp32.tflite'), num_threads=4)
     interpreter.allocate_tensors()
     input_details = interpreter.get_input_details()
     output_index = interpreter.get_output_details()[0]['index']
-    manifest = json.loads((ROOT / 'results/manifest.json').read_text())
+    manifest = json.loads((ROOT / 'results/restoration/manifest.json').read_text())
     report = {}
     for task, case in manifest['cases'].items():
         image = np.asarray(Image.open(REPO / case['image']).convert('RGB'), dtype=np.float32) / 255
@@ -62,7 +62,7 @@ def main():
         weights = np.zeros((height, width), dtype=np.float32)
         torch_sum = np.zeros_like(image)
         lite_sum = np.zeros_like(image)
-        embedding = np.frombuffer((ROOT / 'embeddings' / (task + '.bin')).read_bytes(), dtype='<f4').copy().reshape(1, 256)
+        embedding = np.frombuffer((ROOT / 'models/restoration/embeddings' / (task + '.bin')).read_bytes(), dtype='<f4').copy().reshape(1, 256)
         for yi, y in enumerate(ys):
             for xi, x in enumerate(xs):
                 tile = padded[y:y+PATCH, x:x+PATCH][None].copy()
@@ -81,17 +81,17 @@ def main():
             raise AssertionError('Uncovered pixel')
         torch_tiled = torch_sum / weights[..., None]
         lite_tiled = lite_sum / weights[..., None]
-        full = np.load(ROOT / 'results' / (task + '_full_pytorch.npy'))
+        full = np.load(ROOT / 'results/restoration' / (task + '_full_pytorch.npy'))
         report[task] = {'patches': len(xs)*len(ys), 'tiled_pytorch_vs_litert': metrics(torch_tiled, lite_tiled),
                         'full_vs_tiled_pytorch': metrics(full, torch_tiled)}
         for name, output in [('tiled_pytorch', torch_tiled), ('tiled_litert', lite_tiled)]:
-            np.save(ROOT / 'results' / f'{task}_{name}.npy', output)
+            np.save(ROOT / 'results/restoration' / f'{task}_{name}.npy', output)
             if name == 'tiled_pytorch':
-                (ROOT / 'results' / f'{task}_{name}.f32').write_bytes(output.astype('<f4').tobytes())
-            Image.fromarray(np.rint(np.clip(output, 0, 1)*255).astype(np.uint8)).save(ROOT / 'results' / f'{task}_{name}.png')
-        Image.fromarray(np.rint(image * 255).astype(np.uint8)).save(ROOT / 'results' / f'{task}_full_input.png')
+                (ROOT / 'results/restoration' / f'{task}_{name}.f32').write_bytes(output.astype('<f4').tobytes())
+            Image.fromarray(np.rint(np.clip(output, 0, 1)*255).astype(np.uint8)).save(ROOT / 'results/restoration' / f'{task}_{name}.png')
+        Image.fromarray(np.rint(image * 255).astype(np.uint8)).save(ROOT / 'results/restoration' / f'{task}_full_input.png')
         print(task, report[task], flush=True)
-        (ROOT / 'results/tiled_comparison.json').write_text(json.dumps(report, indent=2) + '\n')
+        (ROOT / 'results/restoration/tiled_comparison.json').write_text(json.dumps(report, indent=2) + '\n')
 
 if __name__ == '__main__':
     main()
