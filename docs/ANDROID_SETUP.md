@@ -30,7 +30,7 @@ RestorationEngine(context, RestorationEngine.Backend.AUTO).use { engine ->
 
 Engine xử lý patch 256 × 256, ghép ảnh và trả bitmap ARGB_8888 cùng kích thước với ảnh đầu vào. Có năm tác vụ: denoising, deraining, dehazing, deblurring và low-light. `AUTO` thử GPU và chuyển sang CPU khi GPU gặp lỗi; `GPU` báo lỗi nếu không thể chạy. Backend GPU chỉ cho biết delegate đã được gắn; cần xác minh mức độ chạy GPU trên thiết bị thật.
 
-Kiểm thử instrumentation cần các file tham chiếu trong `results/restoration/`, vốn không nằm trong Git. Có thể tạo lại bằng `tools/restoration/baseline.py` và `tools/restoration/compare_tiled.py` sau khi chuẩn bị repo InstructIR gốc và môi trường Python phù hợp. Với điện thoại đã bật USB debugging và được `adb devices` nhận diện, chạy từ `android/`:
+Kiểm thử instrumentation cần 20 file tham chiếu trong `results/restoration/`, được cho phép đưa vào Git: với mỗi tác vụ `denoising`, `deraining`, `dehazing`, `deblurring`, `low_light`, cần `{task}_input.png`, `{task}_pytorch.f32`, `{task}_full_input.png` và `{task}_tiled_pytorch.f32`. Các kết quả, log và báo cáo sinh thêm vẫn bị ignore. Có thể tạo lại tham chiếu bằng `tools/restoration/baseline.py` và `tools/restoration/compare_tiled.py` sau khi chuẩn bị repo InstructIR gốc và môi trường Python phù hợp. Chỉ bản build AndroidTest cần các tham chiếu này; build engine/demo thông thường chỉ cần model và embedding. Với điện thoại đã bật USB debugging và được `adb devices` nhận diện, chạy từ `android/`:
 
 ```bash
 ./gradlew :restoration-engine:connectedDebugAndroidTest

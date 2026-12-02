@@ -26,6 +26,10 @@ Trước khi build, đặt model tại `models/restoration/instructir-7d-fp32.tf
 
 Năm embedding trong `models/restoration/embeddings/` được Gradle đóng gói cùng model. Với macOS, kiểm tra checksum bằng `shasum -a 256 models/restoration/instructir-7d-fp32.tflite`.
 
+Quy tắc `*.tflite` trong `.gitignore` chỉ chặn Git thêm model chưa được theo dõi; không xóa file và không chặn Gradle đọc model trên máy. Vì vậy `git pull` không cung cấp model. Nếu nhận gói `restoration-model-handoff.zip`, giải nén tại thư mục gốc repository bằng `unzip -o restoration-model-handoff.zip`, rồi kiểm tra SHA-256 ở trên trước khi build. Gói chứa model tại đúng đường dẫn `models/restoration/instructir-7d-fp32.tflite`.
+
+20 file tham chiếu AndroidTest trong `results/restoration/` được cho phép đưa vào Git để bàn giao cùng source; các output và log còn lại vẫn bị ignore. Xem [hướng dẫn kiểm thử](docs/ANDROID_SETUP.md).
+
 ```bash
 cd android
 ./gradlew :restoration-engine:assembleDebug
