@@ -1,10 +1,18 @@
 package vn.tv3.instructir.restoration
 
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -21,23 +29,32 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import vn.tv1.restoration.RestorationEngine
 import vn.tv3.instructir.ui.components.BackendSelector
 import vn.tv3.instructir.ui.components.TaskSelector
 import vn.tv3.instructir.ui.components.displayName
 
 /**
- * Entry point cho tab Restoration: tạo ViewModel gắn với Context và collect StateFlow.
- * Màn hình thuần trạng thái [RestorationScreen] bên dưới sẽ được A3 điền UI đầy đủ
- * (chọn ảnh, so sánh trước/sau, lưu MediaStore) mà không cần đổi tầng nền.
+ * Entry point cho tab Restoration: tạo ViewModel gắn với Context, collect StateFlow,
+ * nạp gallery ảnh test đóng gói và nối Photo Picker hệ thống (không cần runtime permission).
+ * Giải mã ảnh chạy trên IO; inference chỉ chạy trong [RestorationRunner] trên worker.
  */
 @Composable
 fun RestorationRoute(modifier: Modifier = Modifier) {
@@ -45,13 +62,52 @@ fun RestorationRoute(modifier: Modifier = Modifier) {
     val factory = remember(context) { RestorationViewModel.factory(context) }
     val viewModel: RestorationViewModel = viewModel(factory = factory)
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    val testImages by produceState(initialValue = emptyList<TestImage>(), context) {
+        value = TestImageRepository.list(context)
+    }
+    var selectedTestAsset by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            selectedTestAsset = null
+            scope.launch {
+                ImageLoading.decode(context, uri).fold(
+                    onSuccess = { bitmap -> viewModel.onImageSelected(bitmap) },
+                    onFailure = { error -> viewModel.onImageLoadFailed(error.toUserMessage()) },
+                )
+            }
+        }
+    }
 
     RestorationScreen(
         state = state,
+        testImages = testImages,
+        selectedTestAsset = selectedTestAsset,
         onTaskSelected = viewModel::selectTask,
         onBackendSelected = viewModel::selectBackend,
         onRun = viewModel::runRestore,
         onCancel = viewModel::cancel,
+        onSave = viewModel::saveOutput,
+        onPickFromLibrary = {
+            photoPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        },
+        onTestImageSelected = { image ->
+            scope.launch {
+                val bitmap = TestImageRepository.load(context, image)
+                if (bitmap != null) {
+                    selectedTestAsset = image.assetPath
+                    viewModel.onImageSelected(bitmap)
+                } else {
+                    viewModel.onImageLoadFailed("Không đọc được ảnh test ${image.fileName}.")
+                }
+            }
+        },
         modifier = modifier,
     )
 }
@@ -59,10 +115,15 @@ fun RestorationRoute(modifier: Modifier = Modifier) {
 @Composable
 fun RestorationScreen(
     state: RestorationUiState,
+    testImages: List<TestImage>,
+    selectedTestAsset: String?,
     onTaskSelected: (RestorationEngine.Task) -> Unit,
     onBackendSelected: (RestorationEngine.Backend) -> Unit,
     onRun: () -> Unit,
     onCancel: () -> Unit,
+    onSave: () -> Unit,
+    onPickFromLibrary: () -> Unit,
+    onTestImageSelected: (TestImage) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -79,33 +140,21 @@ fun RestorationScreen(
         )
         Text(
             text = "Khôi phục ảnh suy thoái bằng engine InstructIR-7D (TV1). " +
-                "Toàn bộ vòng đời engine chạy trên worker thread.",
+                "Inference chạy trên worker thread; engine được tạo/dùng/đóng trên cùng thread.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-            ),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = "A2 · Khung màn hình + tầng nền",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Text(
-                    text = "A3 sẽ bổ sung chọn ảnh (Photo Picker + ảnh mẫu), so sánh trước/sau, " +
-                        "hiển thị thời gian và nút lưu ảnh. Ở bước này chưa có ảnh đầu vào.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            }
+        InputImageCard(
+            state = state,
+            testImages = testImages,
+            selectedTestAsset = selectedTestAsset,
+            onPickFromLibrary = onPickFromLibrary,
+            onTestImageSelected = onTestImageSelected,
+        )
+
+        if (state.inputBitmap != null) {
+            ComparisonCard(state = state)
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -134,8 +183,6 @@ fun RestorationScreen(
             }
         }
 
-        StatusCard(state = state)
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -157,12 +204,145 @@ fun RestorationScreen(
             }
         }
 
+        OutlinedButton(
+            onClick = onSave,
+            enabled = state.canSave,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (state.isSaving) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+                Text("Lưu ảnh vào thư viện")
+            }
+        }
+
+        StatusCard(state = state)
+    }
+}
+
+@Composable
+private fun InputImageCard(
+    state: RestorationUiState,
+    testImages: List<TestImage>,
+    selectedTestAsset: String?,
+    onPickFromLibrary: () -> Unit,
+    onTestImageSelected: (TestImage) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("Ảnh đầu vào", style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(
+                onClick = onPickFromLibrary,
+                enabled = !state.isRunning,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Chọn ảnh từ thư viện")
+            }
+            Text(
+                text = "Ảnh test đóng gói (chạm để chọn):",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (testImages.isEmpty()) {
+                Text(
+                    text = "Đang tải danh sách ảnh test…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                TestImageGallery(
+                    images = testImages,
+                    selectedAssetPath = selectedTestAsset,
+                    enabled = !state.isRunning,
+                    onSelected = onTestImageSelected,
+                )
+            }
+            state.inputBitmap?.let { bitmap ->
+                Text(
+                    text = "Ảnh vào: ${bitmap.width}×${bitmap.height}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComparisonCard(state: RestorationUiState) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("So sánh trước / sau", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PreviewPane(
+                    label = "Trước",
+                    bitmap = state.inputBitmap,
+                    modifier = Modifier.weight(1f),
+                )
+                PreviewPane(
+                    label = "Sau",
+                    bitmap = state.outputBitmap,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (state.outputBitmap == null) {
+                Text(
+                    text = "Chạy restore để xem kết quả sau.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewPane(
+    label: String,
+    bitmap: Bitmap?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Text(
-            text = "Kiểm tra đường lỗi: ở A2 chưa có ảnh đầu vào. Bấm “Chạy restore” " +
-                "sẽ hiển thị lỗi ảnh null ngay trên màn hình thay vì crash.",
+            text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.Medium,
         )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(150.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "Ảnh $label",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    text = "Chưa có",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -218,6 +398,15 @@ private fun StatusCard(state: RestorationUiState) {
                     text = message,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            val input = state.inputBitmap
+            if (input != null) {
+                HorizontalDivider()
+                InfoRow(
+                    label = "Kích thước ảnh",
+                    value = state.sizeSummary ?: "${input.width}×${input.height} → —",
                 )
             }
 

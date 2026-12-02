@@ -8,6 +8,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import java.io.IOException
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +28,7 @@ data class RestorationUiState(
     val backend: RestorationEngine.Backend = RestorationEngine.Backend.AUTO,
     val isRunning: Boolean = false,
     val cancelRequested: Boolean = false,
+    val isSaving: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
     val elapsedMs: Long? = null,
@@ -34,6 +38,19 @@ data class RestorationUiState(
     /** Chỉ cho chạy khi có ảnh và không có tác vụ nào đang chạy. */
     val canRestore: Boolean
         get() = inputBitmap != null && !isRunning
+
+    /** Chỉ cho lưu khi đã có ảnh ra, không đang chạy restore và không đang lưu. */
+    val canSave: Boolean
+        get() = outputBitmap != null && !isRunning && !isSaving
+
+    /** "256×256 → 256×256" (ảnh ra chưa có thì hiển thị "—"). */
+    val sizeSummary: String?
+        get() {
+            val input = inputBitmap ?: return null
+            val output = outputBitmap
+            val outputSize = output?.let { "${it.width}×${it.height}" } ?: "—"
+            return "${input.width}×${input.height} → $outputSize"
+        }
 }
 
 /**
@@ -43,12 +60,14 @@ data class RestorationUiState(
  */
 class RestorationViewModel(
     private val executor: RestoreExecutor,
+    private val outputSaver: OutputSaver? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(RestorationUiState())
     val uiState: StateFlow<RestorationUiState> = _uiState.asStateFlow()
 
     private var restoreJob: Job? = null
+    private var saveJob: Job? = null
 
     fun onImageSelected(bitmap: Bitmap?) {
         if (_uiState.value.isRunning) return
@@ -62,6 +81,14 @@ class RestorationViewModel(
                 errorMessage = null,
                 infoMessage = bitmap?.let { "Đã chọn ảnh đầu vào." },
             )
+        }
+    }
+
+    /** Lỗi giải mã ảnh từ Photo Picker/asset: hiển thị trên UI thay vì crash. */
+    fun onImageLoadFailed(message: String) {
+        if (_uiState.value.isRunning) return
+        _uiState.update {
+            it.copy(errorMessage = message, infoMessage = null)
         }
     }
 
@@ -166,15 +193,79 @@ class RestorationViewModel(
         job.cancel()
     }
 
+    /**
+     * Lưu ảnh ra vào `Pictures/InstructIR` qua [OutputSaver] (MediaStore, không cần quyền
+     * trên API 29+). Chạy trên coroutine của ViewModel; saver tự chuyển sang IO.
+     */
+    fun saveOutput() {
+        val snapshot = _uiState.value
+        val bitmap = snapshot.outputBitmap ?: return
+        if (snapshot.isRunning || snapshot.isSaving) return
+        val saver = outputSaver
+        if (saver == null) {
+            _uiState.update {
+                it.copy(errorMessage = "Không khởi tạo được bộ lưu ảnh MediaStore.")
+            }
+            return
+        }
+
+        val displayName = buildString {
+            append("instructir_")
+            append(snapshot.task.name.lowercase(Locale.US))
+            append('_')
+            append(TIMESTAMP_FORMAT.format(LocalDateTime.now()))
+            append(".png")
+        }
+
+        saveJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSaving = true,
+                    errorMessage = null,
+                    infoMessage = "Đang lưu ảnh vào MediaStore…",
+                )
+            }
+            try {
+                saver.save(bitmap, displayName)
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        infoMessage = "Đã lưu ảnh vào Pictures/InstructIR/$displayName",
+                    )
+                }
+            } catch (cancellation: CancellationException) {
+                _uiState.update { it.copy(isSaving = false) }
+                throw cancellation
+            } catch (error: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        infoMessage = null,
+                        errorMessage = "Lưu ảnh thất bại: " +
+                            (error.message ?: error::class.java.simpleName),
+                    )
+                }
+            }
+        }
+    }
+
     override fun onCleared() {
         restoreJob?.cancel()
+        saveJob?.cancel()
         super.onCleared()
     }
 
     companion object {
+        private val TIMESTAMP_FORMAT: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
+
         fun factory(context: Context): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                RestorationViewModel(RestorationRunner(context.applicationContext))
+                val appContext = context.applicationContext
+                RestorationViewModel(
+                    executor = RestorationRunner(appContext),
+                    outputSaver = MediaStoreOutputSaver(appContext),
+                )
             }
         }
     }
@@ -182,7 +273,15 @@ class RestorationViewModel(
 
 /** Chuyển lỗi kỹ thuật thành thông báo ngắn gọn, không làm lộ stack trace lên UI. */
 internal fun Throwable.toUserMessage(): String {
-    val detail = message?.takeIf { it.isNotBlank() } ?: "không có thông tin chi tiết"
+    val detail = buildString {
+        append(message?.takeIf { it.isNotBlank() } ?: "không có thông tin chi tiết")
+        // Engine bọc lỗi gốc trong cause (VD "GPU initialization failed" kèm lý do
+        // "GPU delegate reports device unsupported") — hiển thị cả lý do gốc.
+        val causeMessage = cause?.message
+        if (!causeMessage.isNullOrBlank() && !contains(causeMessage)) {
+            append(" (").append(causeMessage).append(')')
+        }
+    }
     return when (this) {
         is IllegalArgumentException -> "Dữ liệu đầu vào không hợp lệ: $detail"
         is IllegalStateException -> "Engine lỗi: $detail"

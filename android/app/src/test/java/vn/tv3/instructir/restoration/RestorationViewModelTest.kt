@@ -1,6 +1,7 @@
 package vn.tv3.instructir.restoration
 
 import android.graphics.Bitmap
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -154,5 +155,90 @@ class RestorationViewModelTest {
 
         assertEquals(RestorationEngine.Task.DENOISING, viewModel.uiState.value.task)
         assertEquals(RestorationEngine.Backend.AUTO, viewModel.uiState.value.backend)
+    }
+
+    @Test
+    fun saveOutput_withoutOutput_doesNothing() = runTest(dispatcher) {
+        var saves = 0
+        val saver = OutputSaver { _, _ ->
+            saves += 1
+            "unused.png"
+        }
+        val viewModel = RestorationViewModel(FakeExecutor(), saver)
+
+        viewModel.saveOutput()
+        advanceUntilIdle()
+
+        assertEquals(0, saves)
+        assertFalse(viewModel.uiState.value.isSaving)
+    }
+
+    @Test
+    fun saveOutput_writesBitmapAndReportsFileName() = runTest(dispatcher) {
+        val output = TestBitmaps.fake()
+        val saved = mutableListOf<Pair<Bitmap, String>>()
+        val saver = OutputSaver { bitmap, name ->
+            saved += bitmap to name
+            name
+        }
+        val viewModel = RestorationViewModel(
+            FakeExecutor(
+                Result.success(
+                    RestorationOutcome(
+                        bitmap = output,
+                        backend = RestorationEngine.Backend.CPU,
+                        fallbackReason = null,
+                        elapsedMs = 10L,
+                    ),
+                ),
+            ),
+            saver,
+        )
+        viewModel.onImageSelected(TestBitmaps.fake())
+        viewModel.runRestore()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.canSave)
+
+        viewModel.saveOutput()
+        advanceUntilIdle()
+
+        assertEquals(1, saved.size)
+        assertSame(output, saved.single().first)
+        assertTrue(saved.single().second.startsWith("instructir_denoising_"))
+        assertTrue(saved.single().second.endsWith(".png"))
+        assertTrue(
+            viewModel.uiState.value.infoMessage!!.contains("Đã lưu ảnh vào Pictures/InstructIR/"),
+        )
+        assertFalse(viewModel.uiState.value.isSaving)
+        assertNull(viewModel.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun saveOutput_failureShowsErrorAndClearsSaving() = runTest(dispatcher) {
+        val viewModel = RestorationViewModel(
+            FakeExecutor(
+                Result.success(
+                    RestorationOutcome(
+                        bitmap = TestBitmaps.fake(),
+                        backend = RestorationEngine.Backend.CPU,
+                        fallbackReason = null,
+                        elapsedMs = 5L,
+                    ),
+                ),
+            ),
+            OutputSaver { _, _ -> throw IOException("disk full") },
+        )
+        viewModel.onImageSelected(TestBitmaps.fake())
+        viewModel.runRestore()
+        advanceUntilIdle()
+
+        viewModel.saveOutput()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isSaving)
+        assertNotNull(state.errorMessage)
+        assertTrue(state.errorMessage!!.contains("Lưu ảnh thất bại"))
+        assertTrue(state.errorMessage!!.contains("disk full"))
     }
 }
