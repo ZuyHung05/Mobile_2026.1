@@ -27,3 +27,5 @@ datasets/
 !.env.example
 *.jks
 *.keystore
+# Plan riêng của TV3 — không commit
+docs/TV3_PLAN.md
