@@ -14,6 +14,7 @@ local.properties
 *.ckpt
 *.safetensors
 *.onnx
+# Large model binaries are handed off separately; see README.md.
 *.tflite
 *.aar
 *.apk
@@ -21,7 +22,30 @@ local.properties
 *.zip
 data/
 datasets/
-/results/
+# Keep generated outputs ignored, but share the 20 Android test fixtures.
+/results/*
+!/results/restoration/
+/results/restoration/*
+!/results/restoration/denoising_input.png
+!/results/restoration/denoising_full_input.png
+!/results/restoration/denoising_pytorch.f32
+!/results/restoration/denoising_tiled_pytorch.f32
+!/results/restoration/deraining_input.png
+!/results/restoration/deraining_full_input.png
+!/results/restoration/deraining_pytorch.f32
+!/results/restoration/deraining_tiled_pytorch.f32
+!/results/restoration/dehazing_input.png
+!/results/restoration/dehazing_full_input.png
+!/results/restoration/dehazing_pytorch.f32
+!/results/restoration/dehazing_tiled_pytorch.f32
+!/results/restoration/deblurring_input.png
+!/results/restoration/deblurring_full_input.png
+!/results/restoration/deblurring_pytorch.f32
+!/results/restoration/deblurring_tiled_pytorch.f32
+!/results/restoration/low_light_input.png
+!/results/restoration/low_light_full_input.png
+!/results/restoration/low_light_pytorch.f32
+!/results/restoration/low_light_tiled_pytorch.f32
 .env
 .env.*
 !.env.example
