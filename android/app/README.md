@@ -1,22 +1,23 @@
 # Ứng dụng Android InstructIR-7D — module `:app`
 
-> Bản nháp của công việc A7 (đóng gói sớm). Nội dung hướng dẫn build/run/test cho module app,
-> sẽ được hoàn thiện khi đóng gói APK cuối.
+> Hướng dẫn build/run/test cho module app, hoàn thiện ở công việc A7 (đóng gói sớm).
+> Trạng thái tài liệu: sau A1–A6 (2026-12-03).
 
 ## 1. Tổng quan
 
 Ứng dụng Android chạy **InstructIR-7D pretrained** ngay trên thiết bị (không training/fine-tuning),
 khôi phục ảnh cho 5 loại suy thoái: **Denoising, Deraining, Dehazing, Deblurring, Low-light**.
 App gọi engine của TV1 (`android/restoration-engine/`, package `vn.tv1.restoration`) qua wrapper
-`RestorationRunner`; không cần login, database hay backend/máy chủ.
+`RestorationRunner`; không cần login, database hay backend/máy chủ. Model và embeddings nằm sẵn
+trong APK, manifest không khai báo quyền `INTERNET` — app chạy độc lập, không cần server/repo gốc.
 
 Package: `vn.tv3.instructir`. Giao diện Jetpack Compose, bottom navigation gồm 3 màn hình:
 
 | Màn hình | Trạng thái |
 |---|---|
-| **Restoration** | Hoàn chỉnh: chọn ảnh, chọn task/backend, chạy, xem trước/sau, lưu MediaStore |
-| **YOLO Evaluation** | Khung UI **MOCK**, chờ engine TV2 (nhóm B) |
-| **Benchmark** | Hoàn chỉnh trên emulator CPU: warm-up 5 + đo 50, số liệu thật |
+| **Restoration** | Hoàn chỉnh (A3): chọn ảnh, chọn task/backend, chạy, xem trước/sau, lưu MediaStore |
+| **YOLO Evaluation** | Mock hoàn chỉnh (A6): Detection/Segmentation độc lập, overlay box/mask theo hợp đồng API draft; bảng mAP để trống chờ engine TV2 (nhóm B) |
+| **Benchmark** | Hoàn chỉnh trên emulator CPU (A4): warm-up 5 + đo 50, số liệu thật, có hủy và thẻ PENDING |
 
 Cấu trúc chính của module:
 
@@ -30,11 +31,19 @@ android/app/src/
 │   │   ├── MainActivity.kt
 │   │   ├── InstructIrApp.kt         # Scaffold + NavigationBar + NavHost
 │   │   ├── restoration/             # Runner, ViewModel, Screen, ảnh test, MediaStore
-│   │   ├── yolo/                    # YoloEvaluationScreen/ViewModel (mock)
+│   │   ├── yolo/
+│   │   │   ├── contract/YoloContract.kt   # hợp đồng API gửi TV2 (Detection/Segmentation/
+│   │   │   │                              #   YoloEngine/Sample/MapResult)
+│   │   │   ├── MockYoloEngine.kt          # engine giả tất định; evaluate* ném lỗi
+│   │   │   ├── MockYoloGeometry.kt        # sinh box/mask giả theo kích thước ảnh
+│   │   │   ├── YoloRunner.kt              # tạo/dùng/đóng engine trên cùng worker
+│   │   │   ├── OverlayTransform.kt        # scale/letterbox tọa độ ảnh gốc → hiển thị
+│   │   │   ├── YoloOverlay.kt             # vẽ pane Trước/Sau + box/mask
+│   │   │   └── YoloEvaluationScreen.kt, YoloEvaluationViewModel.kt
 │   │   ├── benchmark/               # BenchmarkRunner, DeviceInfo, ViewModel, Screen
 │   │   └── ui/                      # EngineSelectors, theme
 │   └── res/
-└── test/java/vn/tv3/instructir/     # Unit test JVM (Runner/ViewModel/pipeline...)
+└── test/java/vn/tv3/instructir/     # Unit test JVM (Runner/ViewModel/pipeline/overlay...)
 ```
 
 ## 2. Yêu cầu môi trường
@@ -89,14 +98,21 @@ adb shell am start -W -n vn.tv3.instructir/.MainActivity
 ```
 
 - `adb` mặc định nằm ở `~/Android/Sdk/platform-tools/adb` nếu chưa có trong `PATH`.
-- Unit test hiện có **50 test JVM** (A4): `RestorationRunnerTest`, `RestorationViewModelTest`,
-  `ImagePipelineTest`, `BenchmarkRunnerTest`, `BenchmarkViewModelTest`, `DeviceInfoTest`.
+- Unit test hiện có **78 test JVM (A6)**, tất cả PASS:
+  - Restoration: `RestorationRunnerTest` (9), `RestorationViewModelTest` (8), `ImagePipelineTest` (4)
+  - Benchmark: `BenchmarkRunnerTest` (12), `BenchmarkViewModelTest` (13), `DeviceInfoTest` (4)
+  - YOLO: `MockYoloGeometryTest` (6), `OverlayTransformTest` (7), `YoloRunnerTest` (6),
+    `YoloEvaluationViewModelTest` (9)
 - Kiểm tra model không bị nén trong APK (engine map bằng `AssetManager.openFd`, nếu nén sẽ lỗi):
 
   ```bash
   unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -i instructir
-  # phải thấy assets/instructir/instructir-7d-fp32.tflite ở dạng Stored
+  # phải thấy assets/instructir/instructir-7d-fp32.tflite với tên gốc;
+  # dùng thêm `unzip -v ... | grep -i instructir` để xem Method: dòng tflite phải là "Stored  0%"
   ```
+
+  Kết quả đã xác minh ở A7 (2026-12-03): `64040752  Stored 64040752  0%  assets/instructir/instructir-7d-fp32.tflite`
+  (5 file `.bin` embedding nhỏ có thể bị Defl:N — không ảnh hưởng vì engine không dùng `openFd` cho chúng).
 
 - Test instrumentation của engine (thuộc TV1, cần 20 fixtures trong `results/restoration/`):
 
@@ -104,7 +120,8 @@ adb shell am start -W -n vn.tv3.instructir/.MainActivity
   ./gradlew :restoration-engine:connectedDebugAndroidTest
   ```
 
-APK debug chứa sẵn model (~64 MB) nên chạy độc lập, không cần server hay repo gốc.
+APK debug chứa sẵn model (~64 MB); kích thước APK đầy đủ khoảng **123 MB** (gồm native libs của
+LiteRT). App chạy độc lập, không cần server hay repo gốc.
 
 ## 4. Hướng dẫn sử dụng
 
@@ -120,20 +137,22 @@ APK debug chứa sẵn model (~64 MB) nên chạy độc lập, không cần ser
    fallback CPU kèm lý do.
 3. Bấm **Chạy restore**. Inference chạy trên worker (`Dispatchers.Default`), UI không bị treo.
 4. Xem kết quả:
-   - Khung **Trước / Sau** cạnh nhau, ảnh ra giữ đúng kích thước gốc kể cả ảnh nhiều patch.
+   - Khung **So sánh trước / sau** cạnh nhau, ảnh ra giữ đúng kích thước gốc kể cả ảnh nhiều patch.
    - Dòng **Kích thước ảnh** dạng `WxH → WxH`.
-   - **Thời gian (ms)** đo end-to-end quanh lệnh `engine.restore` ở mức app.
-   - **Backend thực tế** và **lý do fallback** (nếu có) hiển thị ngay trên màn hình.
+   - Dòng **Thời gian (quanh restore)** dạng `N ms`, đo end-to-end quanh lệnh `engine.restore`
+     ở mức app.
+   - **Backend thực tế** và **Fallback / lý do fallback** (nếu có) hiển thị ngay trên màn hình.
 5. Bấm **Lưu ảnh vào thư viện** để ghi PNG vào MediaStore:
    `Pictures/InstructIR/instructir_{task}_{yyyyMMdd_HHmmss}.png` (API 29+ không cần quyền).
-6. Nút **Hủy** dừng tác vụ; engine luôn được đóng trong `finally`, không leak.
+6. Nút **Hủy** dừng tác vụ; engine luôn được đóng trong `finally`, không leak. Hủy chỉ có hiệu lực
+   sau khi lượt `engine.restore` đang chạy kết thúc.
 
 Lỗi (chưa chọn ảnh, engine init fail, restore fail...) hiển thị trong vùng lỗi của màn hình,
 app không crash.
 
 ### 4.2. Benchmark
 
-1. Chọn **task**, **backend** và **ảnh test** (kèm kích thước).
+1. Chọn **task**, **backend** và **ảnh test** (kèm kích thước) trong thẻ "Cấu hình đo".
 2. Bấm **Chạy benchmark (5 warm-up + 50 đo)**.
 3. Quy trình đo đúng yêu cầu đồ án:
    - Engine được tạo **một lần** trước khi đo; thời gian khởi tạo engine (`engineInitMs`) đo riêng
@@ -141,21 +160,55 @@ app không crash.
    - **Warm-up 5 lần**, sau đó **đo 50 lần**.
    - Mỗi lượt đo là **end-to-end latency** ở mức app (tiền xử lý + chia/ghép patch + inference +
      hậu xử lý), đo bằng `System.nanoTime` quanh `engine.restore`.
-4. Kết quả hiển thị: trung bình (ms), số lượt đo (+ warm-up), thiết bị, **backend thực tế**,
-   fallback, min/trung vị/max, thời gian init và tổng thời gian cả lần chạy.
+4. Kết quả hiển thị: trung bình (ms), số lượt đo (+ warm-up), thiết bị, nhãn thiết bị/backend,
+   **backend thực tế**, fallback, ảnh đo, thời gian init, min/trung vị/max và tổng thời gian cả lần chạy.
 5. Trên emulator, nhãn thiết bị/backend ghi rõ **"Emulator CPU"** để không nhầm với số liệu máy thật.
-   Ảnh > 256 px được ghi chú là "nhiều patch" (end-to-end latency).
+   Ảnh có cạnh > 256 px được ghi chú là "nhiều patch" (end-to-end latency).
 6. Hủy chỉ có hiệu lực **sau lượt restore đang chạy** (engine không ngắt được giữa chừng); với ảnh
-   lớn như 1280×720, mỗi lượt có thể mất ~15 s nên phải chờ tối đa khoảng một lượt.
+   lớn như 1280×720, mỗi lượt có thể mất từ ~15 s (host nhanh) đến ~40–60 s (host chậm), nên phải
+   chờ tối đa khoảng một lượt.
 7. Thẻ **PENDING** luôn hiển thị cho các cấu hình chưa xác minh: GPU máy thật, Hybrid/AUTO-GPU
-   máy thật, benchmark máy thật (CPU/GPU/Hybrid).
+   máy thật, benchmark máy thật (CPU/GPU/Hybrid), kèm ghi chú GPU trên emulator không khả dụng
+   (engine fail init, app báo lỗi và không ghi số).
+
+**Số liệu tham khảo đã đo thật trên emulator** (chỉ để kiểm chức năng, **không dùng cho báo cáo**):
+
+| Cấu hình | Trung bình | Số lượt | Init | Min / trung vị / max | Ghi chú |
+|---|---|---|---|---|---|
+| Denoising · CPU · 240×240 | 1668.3 ms | 50 (+5) | 230 ms | 1079 / 1677.0 / 2189 | A5, emulator CPU |
+| Denoising · AUTO → CPU · 240×240 | 1536.0 ms | 50 (+5) | 216 ms | 1470 / 1522.5 / 1696 | A5, fallback `GPU delegate reports device unsupported` |
+| Deblurring · CPU · 1280×720 (nhiều patch) | 14445.9 ms | 50 (+5) | 107 ms | 14029 / 14459.5 / 15337 | A4, host nhanh; chưa xác minh lại |
+
+Cùng code/AVD, số Denoising CPU từng đo 607.6 ms (phiên đầu) rồi 1651.4 ms và 1668.3 ms (các phiên
+sau) — phương sai do tải/thermal của host. Vì vậy số emulator chỉ để kiểm chức năng; số liệu chính
+thức phải đo trên điện thoại thật (nhóm C).
 
 ### 4.3. YOLO Evaluation (MOCK)
 
-- Màn hình cho chọn **Detection** hoặc **Segmentation** độc lập trên ảnh trước/sau khôi phục.
-- Hiện là khung UI **MOCK** (badge "MOCK · Chưa có engine thật"): chưa có box/mask và không hiển thị
-  số mAP. Ô **Box mAP** / **Mask mAP** để trống `— (chờ engine thật)`.
-- Chờ TV2 bàn giao `yolo-engine` và chốt hợp đồng API (nhóm B). Không điền số giả.
+- Màn hình chạy bằng `MockYoloEngine` theo đúng hợp đồng API draft gửi TV2
+  (`docs/YOLO_API_DRAFT.md`, `yolo/contract/YoloContract.kt`): badge **MOCK** và thẻ
+  **MOCK · MockYoloEngine** luôn hiển thị. Box/mask là giả tất định theo kích thước ảnh
+  (cùng ảnh → cùng kết quả), không đọc nội dung pixel.
+- Chọn **Detection** hoặc **Segmentation** độc lập. Chọn ô nhận ảnh **Ảnh trước** / **Ảnh sau**,
+  rồi chọn từ Photo Picker hoặc gallery ảnh test đóng gói (cần đủ cả hai ảnh).
+- Bấm **Chạy Detection (MOCK)** hoặc **Chạy Segmentation (MOCK)**: mock chạy trên worker
+  (`Dispatchers.Default`, engine tạo/dùng/đóng cùng thread), sau đó vẽ overlay lên cả hai pane
+  **Trước** và **Sau**. Ảnh giữ đúng tỷ lệ (letterbox); box/mask ở tọa độ pixel ảnh gốc được scale
+  bằng `OverlayTransform` (có 7 unit test).
+- Kết quả mock:
+  - Detection: 3 box `mock_person 0.91`, `mock_car 0.78`, `mock_bicycle 0.64`.
+  - Segmentation: 2 mask (ảnh > 4 MP còn 1 mask để tránh OOM vì mask cùng kích thước ảnh gốc).
+  - Tóm tắt dạng `Trước: MOCK · Detection · 3 box: ...` / `Sau: MOCK · Segmentation · 2 mask: ...`;
+    content-desc overlay dạng `MOCK overlay Trước: 3 box, 0 mask` (dùng cho kiểm thử UI).
+- Đổi mode hoặc đổi một trong hai ảnh sẽ xóa overlay cũ ở cả hai phía.
+- Bảng **Box mAP (Detection)** và **Mask mAP (Segmentation)** tách riêng (mAP@0.5 và mAP@0.5:0.95);
+  mọi ô để trống `— chờ engine thật`, dòng `Số mẫu: — chờ engine thật`. Nút **Chạy đánh giá** chỉ
+  báo: `Chưa chạy đánh giá: chưa có engine YOLO thật và tập đánh giá từ TV2. Box mAP / mask mAP
+  để trống — không điền số giả.` Không có số mAP nào được hardcode; `MockYoloEngine.evaluate*`
+  ném `UnsupportedOperationException`.
+- Chờ TV2 bàn giao `yolo-engine` (nhóm B). Điểm nối khi thay mock: factory trong `YoloRunner.kt`;
+  giữ nguyên `OverlayTransform`, overlay và toàn bộ unit test. Pipeline "restore → YOLO → mAP tự động"
+  thuộc B2; hiện người dùng chọn ảnh trước/sau thủ công.
 
 ## 5. Ghi chú và hạn chế
 
@@ -168,7 +221,11 @@ app không crash.
 - Model ~64 MB nằm trong APK và phải để **không nén** (`noCompress += "tflite"`) vì engine đọc bằng
   `AssetManager.openFd`.
 - Đây là bản **debug**; APK release hoàn chỉnh thuộc công việc đóng gói C4.
-- Trên emulator trống, Photo Picker chỉ thấy các ảnh đã được app lưu vào MediaStore.
+- **Photo Picker trên emulator**: trên emulator trống chỉ thấy các ảnh đã được app lưu vào MediaStore.
+  Ở phiên A6, Photo Picker mở và trả URI nhưng `ContentResolver.openInputStream` trả null → UI báo
+  `Không đọc được ảnh đã chọn: Không mở được ảnh đã chọn.` (không crash). Lỗi tái hiện ở cả
+  Restoration lẫn YOLO với cùng `ImageLoading`, nên là lỗi MediaProvider/Photo Picker của emulator,
+  không phải code app; dùng gallery ảnh test hoặc kiểm lại trên máy thật/phiên emulator mới.
 - Môi trường dev hiện tại (Fedora 45, emulator 37.2.12): SwiftShader gây crash, cần chạy emulator với
   `-gpu host`, ví dụ
   `~/Android/Sdk/emulator/emulator -avd Medium_Phone_API_35 -no-window -no-audio -no-boot-anim -gpu host -no-snapshot -no-metrics`.
