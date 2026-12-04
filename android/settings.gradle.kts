@@ -3,3 +3,4 @@ dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_P
 rootProject.name = "InstructIRAndroid"
 include(":restoration-engine")
 include(":yolo-engine")
+include(":app")

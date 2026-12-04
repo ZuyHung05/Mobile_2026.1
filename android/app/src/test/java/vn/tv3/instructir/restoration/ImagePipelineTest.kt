@@ -1,0 +1,53 @@
+package vn.tv3.instructir.restoration
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import vn.tv1.restoration.RestorationEngine
+
+/** Test thuần JVM cho các hàm tính toán của tầng chọn ảnh (không cần Android runtime). */
+class ImagePipelineTest {
+
+    @Test
+    fun calculateInSampleSize_keepsNormalPhotosUnchanged() {
+        assertEquals(1, ImageLoading.calculateInSampleSize(1280, 720, 4096))
+        assertEquals(1, ImageLoading.calculateInSampleSize(4096, 4096, 4096))
+    }
+
+    @Test
+    fun calculateInSampleSize_downsamplesVeryLargePhotos() {
+        assertEquals(4, ImageLoading.calculateInSampleSize(10000, 5000, 4096))
+        assertEquals(16, ImageLoading.calculateInSampleSize(40000, 30000, 4096))
+    }
+
+    @Test
+    fun thumbnailSampleSize_shrinksGalleryAssets() {
+        assertEquals(4, TestImageRepository.sampleSizeFor(1280, 720, 160))
+        assertEquals(1, TestImageRepository.sampleSizeFor(240, 240, 160))
+    }
+
+    @Test
+    fun taskFromFileName_matchesBundledAssets() {
+        assertEquals(
+            RestorationEngine.Task.DENOISING,
+            TestImageRepository.taskFromFileName("denoising.png"),
+        )
+        assertEquals(
+            RestorationEngine.Task.DERAINING,
+            TestImageRepository.taskFromFileName("deraining.png"),
+        )
+        assertEquals(
+            RestorationEngine.Task.DEHAZING,
+            TestImageRepository.taskFromFileName("dehazing.jpg"),
+        )
+        assertEquals(
+            RestorationEngine.Task.DEBLURRING,
+            TestImageRepository.taskFromFileName("deblurring.png"),
+        )
+        assertEquals(
+            RestorationEngine.Task.LOW_LIGHT,
+            TestImageRepository.taskFromFileName("low_light.png"),
+        )
+        assertNull(TestImageRepository.taskFromFileName("unknown.png"))
+    }
+}
