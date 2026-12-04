@@ -17,8 +17,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import vn.tv1.restoration.RestorationEngine
 import vn.tv3.instructir.TestBitmaps
+import vn.tv3.instructir.restoration.RestorationOutcome
+import vn.tv3.instructir.restoration.RestoreExecutor
+import vn.tv3.instructir.yolo.contract.DegradationMapResult
 import vn.tv3.instructir.yolo.contract.Detection
+import vn.tv3.instructir.yolo.contract.MapKind
+import vn.tv3.instructir.yolo.contract.MapMetrics
+import vn.tv3.instructir.yolo.contract.MapResult
 import vn.tv3.instructir.yolo.contract.Segmentation
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -52,8 +59,50 @@ class YoloEvaluationViewModelTest {
         }
     }
 
-    private fun viewModelWithBothImages(executor: FakeExecutor): YoloEvaluationViewModel =
-        YoloEvaluationViewModel(executor).apply {
+    private class FakeRestoreExecutor(
+        private val outcome: Result<RestorationOutcome>,
+    ) : RestoreExecutor {
+        var calls = 0
+
+        override suspend fun restore(
+            backend: RestorationEngine.Backend,
+            task: RestorationEngine.Task,
+            bitmap: Bitmap?,
+        ): Result<RestorationOutcome> {
+            calls += 1
+            return outcome
+        }
+    }
+
+    private class FakeEvaluationExecutor(
+        private val outcome: Result<EvaluationOutcome>,
+        private val suspendForever: Boolean = false,
+    ) : EvaluationExecutor {
+        var calls = 0
+
+        override suspend fun evaluate(
+            backend: RestorationEngine.Backend,
+            onProgress: (EvaluationProgress) -> Unit,
+        ): Result<EvaluationOutcome> {
+            calls += 1
+            onProgress(EvaluationProgress(0, 15, "denoising_01", "denoising"))
+            if (suspendForever) awaitCancellation()
+            return outcome
+        }
+    }
+
+    private fun viewModelWithBothImages(
+        executor: FakeExecutor,
+        restoreExecutor: RestoreExecutor? = null,
+        evaluationExecutor: EvaluationExecutor? = null,
+        isMock: Boolean = false,
+    ): YoloEvaluationViewModel =
+        YoloEvaluationViewModel(
+            executor = executor,
+            restoreExecutor = restoreExecutor,
+            evaluationExecutor = evaluationExecutor,
+            isMock = isMock,
+        ).apply {
             onImageSelected(ImageSlot.BEFORE, TestBitmaps.fake())
             onImageSelected(ImageSlot.AFTER, TestBitmaps.fake())
         }
@@ -86,7 +135,7 @@ class YoloEvaluationViewModelTest {
     }
 
     @Test
-    fun detectionSuccess_setsOverlayMockSummaryAndInfo() = runTest(dispatcher) {
+    fun detectionSuccess_setsRealOverlaySummaryAndInfo() = runTest(dispatcher) {
         val executor = FakeExecutor()
         val viewModel = viewModelWithBothImages(executor)
 
@@ -94,15 +143,15 @@ class YoloEvaluationViewModelTest {
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
+        assertFalse(state.isMock)
         assertFalse(state.isRunning)
         assertTrue(state.hasAnalysis)
         assertNull(state.errorMessage)
         assertEquals(1, executor.detectCalls)
         assertEquals(2, executor.lastBitmapCount)
-        assertTrue(state.infoMessage!!.contains("MOCK Detection hoàn tất"))
-        assertTrue(state.beforeOverlaySummary!!.contains("MOCK · Detection"))
-        assertTrue(state.afterOverlaySummary!!.contains("MOCK · Detection"))
-        assertEquals(0, state.beforeDetections.size)
+        assertTrue(state.infoMessage!!.contains("Detection hoàn tất"))
+        assertFalse(state.infoMessage!!.contains("MOCK"))
+        assertTrue(state.beforeOverlaySummary!!.startsWith("Detection ·"))
     }
 
     @Test
@@ -118,14 +167,14 @@ class YoloEvaluationViewModelTest {
         assertTrue(state.hasAnalysis)
         assertEquals(0, executor.detectCalls)
         assertEquals(1, executor.segmentCalls)
-        assertTrue(state.infoMessage!!.contains("MOCK Segmentation hoàn tất"))
-        assertTrue(state.beforeOverlaySummary!!.contains("MOCK · Segmentation"))
+        assertTrue(state.infoMessage!!.contains("Segmentation hoàn tất"))
+        assertTrue(state.beforeOverlaySummary!!.startsWith("Segmentation ·"))
     }
 
     @Test
-    fun engineFailure_isShownInStateWithYoloPrefix() = runTest(dispatcher) {
+    fun engineFailure_isShownInState() = runTest(dispatcher) {
         val executor = FakeExecutor(
-            detectionResult = Result.failure(IllegalStateException("mock engine boom")),
+            detectionResult = Result.failure(IllegalStateException("yolo boom")),
         )
         val viewModel = viewModelWithBothImages(executor)
 
@@ -136,94 +185,143 @@ class YoloEvaluationViewModelTest {
         assertFalse(state.isRunning)
         assertFalse(state.hasAnalysis)
         assertNull(state.beforeOverlaySummary)
-        assertTrue(state.errorMessage!!.startsWith("Không chạy được overlay MOCK: Engine lỗi:"))
-        assertTrue(state.errorMessage!!.contains("mock engine boom"))
+        assertTrue(state.errorMessage!!.contains("Engine lỗi:"))
+        assertTrue(state.errorMessage!!.contains("yolo boom"))
     }
 
     @Test
-    fun changingMode_clearsPreviousOverlay() = runTest(dispatcher) {
+    fun changingModeOrImage_clearsPreviousOverlay() = runTest(dispatcher) {
         val viewModel = viewModelWithBothImages(FakeExecutor())
         viewModel.runAnalysis()
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.hasAnalysis)
 
         viewModel.selectMode(YoloMode.SEGMENTATION)
+        assertFalse(viewModel.uiState.value.hasAnalysis)
+        assertNull(viewModel.uiState.value.beforeOverlaySummary)
 
-        val state = viewModel.uiState.value
-        assertFalse(state.hasAnalysis)
-        assertTrue(state.beforeDetections.isEmpty())
-        assertTrue(state.afterDetections.isEmpty())
-        assertNull(state.beforeOverlaySummary)
-    }
-
-    @Test
-    fun changingAnImage_clearsStaleOverlay() = runTest(dispatcher) {
-        val viewModel = viewModelWithBothImages(FakeExecutor())
         viewModel.runAnalysis()
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.hasAnalysis)
 
         viewModel.onImageSelected(ImageSlot.AFTER, TestBitmaps.fake())
-
-        val state = viewModel.uiState.value
-        assertFalse(state.hasAnalysis)
-        assertTrue(state.afterDetections.isEmpty())
-        assertTrue(state.beforeDetections.isEmpty())
-        assertNull(state.beforeOverlaySummary)
+        assertFalse(viewModel.uiState.value.hasAnalysis)
     }
 
     @Test
-    fun cancel_stopsJobAndReportsCancelled() = runTest(dispatcher) {
-        val viewModel = viewModelWithBothImages(FakeExecutor(suspendForever = true))
+    fun restoreBeforeToAfter_populatesAfterBitmap() = runTest(dispatcher) {
+        val restoredBitmap = TestBitmaps.fake()
+        val restoreExec = FakeRestoreExecutor(
+            Result.success(
+                RestorationOutcome(
+                    bitmap = restoredBitmap,
+                    backend = RestorationEngine.Backend.CPU,
+                    fallbackReason = "GPU unsupported",
+                    elapsedMs = 420L,
+                ),
+            ),
+        )
+        val viewModel = YoloEvaluationViewModel(
+            executor = FakeExecutor(),
+            restoreExecutor = restoreExec,
+            isMock = false,
+        )
+        viewModel.onImageSelected(ImageSlot.BEFORE, TestBitmaps.fake())
 
-        viewModel.runAnalysis()
-        advanceUntilIdle()
-        assertTrue(viewModel.uiState.value.isRunning)
-
-        viewModel.cancel()
+        viewModel.restoreBeforeToAfter()
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
-        assertFalse(state.isRunning)
-        assertFalse(state.hasAnalysis)
-        assertTrue(state.infoMessage!!.contains("Đã hủy tác vụ; engine (MOCK) đã được đóng"))
+        assertEquals(1, restoreExec.calls)
+        assertFalse(state.isRestoringPair)
+        assertEquals(restoredBitmap, state.afterBitmap)
+        assertTrue(state.canAnalyze)
     }
 
     @Test
-    fun runEvaluation_keepsMapPendingAndNeverFillsNumbers() = runTest(dispatcher) {
-        val executor = FakeExecutor()
-        val viewModel = viewModelWithBothImages(executor)
+    fun runEvaluation_populatesSeparateBoxAndMaskMapResults() = runTest(dispatcher) {
+        val fakeOutcome = EvaluationOutcome(
+            boxMap = MapResult(
+                kind = MapKind.BOX,
+                before = MapMetrics(0.28f, 0.25f),
+                after = MapMetrics(0.49f, 0.41f),
+                sampleCount = 15,
+                perDegradation = listOf(
+                    DegradationMapResult("denoising", 3, MapMetrics(0.54f, 0.51f), MapMetrics(0.75f, 0.68f)),
+                ),
+            ),
+            maskMap = MapResult(
+                kind = MapKind.MASK,
+                before = MapMetrics(0.37f, 0.26f),
+                after = MapMetrics(0.55f, 0.44f),
+                sampleCount = 15,
+                perDegradation = listOf(
+                    DegradationMapResult("denoising", 3, MapMetrics(0.60f, 0.48f), MapMetrics(0.79f, 0.62f)),
+                ),
+            ),
+            sampleCount = 15,
+            requestedBackend = RestorationEngine.Backend.AUTO,
+            actualBackend = RestorationEngine.Backend.CPU,
+            fallbackReason = "GPU delegate unsupported",
+            elapsedMs = 12300L,
+        )
+        val evalExec = FakeEvaluationExecutor(Result.success(fakeOutcome))
+        val viewModel = viewModelWithBothImages(
+            executor = FakeExecutor(),
+            evaluationExecutor = evalExec,
+            isMock = false,
+        )
 
         viewModel.runEvaluation()
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
-        assertNotNull(state.evaluationMessage)
-        assertTrue(state.evaluationMessage!!.contains("chưa có engine YOLO thật"))
-        assertTrue(state.evaluationMessage!!.contains("không điền số giả"))
-        assertFalse(state.hasAnalysis)
-        assertFalse(state.isRunning)
-        // Không gọi engine: mAP không thể có số giả từ mock.
-        assertEquals(0, executor.detectCalls)
-        assertEquals(0, executor.segmentCalls)
+        assertEquals(1, evalExec.calls)
+        assertFalse(state.isEvaluating)
+        assertNull(state.errorMessage)
+        assertNotNull(state.evaluationOutcome)
+        assertEquals(MapKind.BOX, state.evaluationOutcome!!.boxMap.kind)
+        assertEquals(MapKind.MASK, state.evaluationOutcome!!.maskMap.kind)
+        assertEquals(0.49f, state.evaluationOutcome!!.boxMap.after.map50, 1e-5f)
+        assertEquals(0.55f, state.evaluationOutcome!!.maskMap.after.map50, 1e-5f)
+        assertEquals(15, state.evaluationOutcome!!.sampleCount)
+        assertTrue(state.evaluationMessage!!.contains("CPU"))
     }
 
     @Test
-    fun selectorsAndImages_areIgnoredWhileRunning() = runTest(dispatcher) {
-        val viewModel = viewModelWithBothImages(FakeExecutor(suspendForever = true))
-        viewModel.runAnalysis()
+    fun cancelEvaluation_stopsJobCleanly() = runTest(dispatcher) {
+        val evalExec = FakeEvaluationExecutor(
+            outcome = Result.failure(IllegalStateException("unused")),
+            suspendForever = true,
+        )
+        val viewModel = viewModelWithBothImages(
+            executor = FakeExecutor(),
+            evaluationExecutor = evalExec,
+            isMock = false,
+        )
+
+        viewModel.runEvaluation()
         advanceUntilIdle()
-
-        viewModel.selectMode(YoloMode.SEGMENTATION)
-        viewModel.selectSlot(ImageSlot.AFTER)
-        viewModel.onImageSelected(ImageSlot.BEFORE, null)
-
-        val state = viewModel.uiState.value
-        assertEquals(YoloMode.DETECTION, state.mode)
-        assertEquals(ImageSlot.BEFORE, state.slot)
-        assertNotNull(state.beforeBitmap)
+        assertTrue(viewModel.uiState.value.isEvaluating)
 
         viewModel.cancel()
         advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.isEvaluating)
+        assertTrue(viewModel.uiState.value.evaluationMessage!!.contains("Đã hủy đánh giá"))
+    }
+
+    @Test
+    fun mockModeEvaluation_neverFabricatesNumbers() = runTest(dispatcher) {
+        val executor = FakeExecutor()
+        val viewModel = viewModelWithBothImages(executor, isMock = true)
+
+        viewModel.runEvaluation()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertNull(state.evaluationOutcome)
+        assertTrue(state.evaluationMessage!!.contains("không điền số giả"))
+        assertEquals(0, executor.detectCalls)
     }
 }

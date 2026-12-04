@@ -46,6 +46,7 @@ kotlin {
 
 dependencies {
     implementation(project(":restoration-engine"))
+    implementation(project(":yolo-engine"))
 
     implementation(platform("androidx.compose:compose-bom:2025.06.01"))
     implementation("androidx.compose.ui:ui")
@@ -66,3 +67,18 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 }
+
+// Package TV2's 15-sample COCO val2017 GT evaluation dataset (before + gt_masks + manifest.json)
+// into APK assets when generated locally via tools/yolo/prepare_eval_dataset.py (~7.5 MB).
+val generatedEvalAssets = layout.buildDirectory.dir("generated/yolo-eval-assets")
+val stageYoloEvalDataset = tasks.register<Copy>("stageYoloEvalDataset") {
+    val datasetRoot = file("../../datasets/yolo_eval_coco")
+    onlyIf { File(datasetRoot, "manifest.json").isFile }
+    from(datasetRoot) {
+        include("manifest.json", "before/**", "gt_masks/**")
+        into("yolo_eval_dataset")
+    }
+    into(generatedEvalAssets)
+}
+android.sourceSets["main"].assets.srcDir(generatedEvalAssets)
+tasks.named("preBuild").configure { dependsOn(stageYoloEvalDataset) }

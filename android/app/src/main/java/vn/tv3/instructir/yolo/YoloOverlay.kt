@@ -52,6 +52,7 @@ fun OverlayPreviewPane(
     detections: List<Detection>,
     segmentations: List<Segmentation>,
     modifier: Modifier = Modifier,
+    isMock: Boolean = false,
 ) {
     Column(modifier = modifier) {
         Text(
@@ -59,7 +60,8 @@ fun OverlayPreviewPane(
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
         )
-        val overlayDescription = "MOCK overlay $label: ${detections.size} box, " +
+        val prefix = if (isMock) "MOCK overlay" else "YOLO overlay"
+        val overlayDescription = "$prefix $label: ${detections.size} box, " +
             "${segmentations.size} mask"
         Box(
             modifier = Modifier

@@ -80,6 +80,14 @@ data class MapResult(
     val after: MapMetrics,
     val sampleCount: Int,
     val perClass: List<ClassMapResult> = emptyList(),
+    val perDegradation: List<DegradationMapResult> = emptyList(),
+)
+
+data class DegradationMapResult(
+    val degradation: String,
+    val sampleCount: Int,
+    val before: MapMetrics,
+    val after: MapMetrics,
 )
 
 data class MapMetrics(

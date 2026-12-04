@@ -1,5 +1,6 @@
 package vn.tv3.instructir.yolo
 
+import android.content.Context
 import android.graphics.Bitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,11 @@ class YoloRunner internal constructor(
     private val engineFactory: YoloEngineFactory,
 ) : YoloExecutor {
 
+    /** Constructor mặc định dùng mock (giữ tương thích các test mock cũ). */
     constructor() : this(MockEngineFactory)
+
+    /** Constructor production dùng engine thật `:yolo-engine` của TV2. */
+    constructor(context: Context) : this(Tv2EngineFactory(context.applicationContext))
 
     override suspend fun detectAll(bitmaps: List<Bitmap>): Result<List<List<Detection>>> =
         runEngine(bitmaps) { engine -> bitmaps.map(engine::detect) }
@@ -85,5 +90,9 @@ class YoloRunner internal constructor(
 
     private object MockEngineFactory : YoloEngineFactory {
         override fun create(): YoloEngine = MockYoloEngine()
+    }
+
+    private class Tv2EngineFactory(private val context: Context) : YoloEngineFactory {
+        override fun create(): YoloEngine = Tv2YoloEngineAdapter(context)
     }
 }
