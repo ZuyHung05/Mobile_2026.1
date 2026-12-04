@@ -1,0 +1,60 @@
+plugins { id 'com.android.library' }
+
+android {
+    namespace 'vn.tv2.yolo'
+    compileSdk 35
+    defaultConfig {
+        minSdk 29
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += 'tflite' }
+}
+
+dependencies {
+    implementation 'com.google.ai.edge.litert:litert:1.4.2'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
+
+def generatedYoloAssets = layout.buildDirectory.dir('generated/yolo-assets')
+def stageYoloAssets = tasks.register('stageYoloAssets', Copy) {
+    doFirst {
+        ['yolov8n-fp32.tflite', 'yolov8n-seg-fp32.tflite'].each { modelName ->
+            def modelFile = file("../../models/yolo/${modelName}")
+            if (!modelFile.isFile()) {
+                throw new GradleException("Missing models/yolo/${modelName}. Run tools/yolo/export_yolo.py first.")
+            }
+        }
+        def labelsFile = file('../../models/yolo/coco_labels.txt')
+        if (!labelsFile.isFile()) {
+            throw new GradleException('Missing models/yolo/coco_labels.txt. Run tools/yolo/export_yolo.py first.')
+        }
+    }
+    from('../../models/yolo') {
+        include 'yolov8n-fp32.tflite', 'yolov8n-seg-fp32.tflite', 'coco_labels.txt', 'model_spec.json'
+        into 'yolo'
+    }
+    into generatedYoloAssets
+}
+android.sourceSets.main.assets.srcDir(generatedYoloAssets)
+tasks.named('preBuild').configure { dependsOn(stageYoloAssets) }
+
+def androidTestFixtures = layout.buildDirectory.dir('generated/yolo-test-assets')
+def stageYoloTestAssets = tasks.register('stageYoloTestAssets', Copy) {
+    from('../../results/restoration') {
+        include 'denoising_full_input.png', 'deraining_full_input.png', 'dehazing_full_input.png',
+                'deblurring_full_input.png', 'low_light_full_input.png'
+        into 'yolo_test_images'
+    }
+    into androidTestFixtures
+}
+android.sourceSets.androidTest.assets.srcDir(androidTestFixtures)
+tasks.matching { it.name == 'preDebugAndroidTestBuild' }.configureEach { dependsOn(stageYoloTestAssets) }
