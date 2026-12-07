@@ -124,8 +124,11 @@ từ 2.1 để dán nhãn.
 Khi triển khai (commit `c45aca1`), phần engine-side xác nhận **LiteRT 1.4.2 Java không có cơ chế lấy
 thông tin phân vùng**: `GpuDelegateFactory.Options` không có tuỳ chọn giới hạn partition, Java API
 không expose bộ đếm delegate/partition, và app Android không đọc được log partition của native GPU
-delegate. Vì vậy engine trả `partitionKnown = false` cho **mọi** kết quả GPU; app hiển thị
-"chưa xác định phân vùng" thay vì đoán. **Không** suy ra Full GPU chỉ từ việc `CompatibilityList`
+delegate. Từ commit `f77045f`, engine bổ sung **JNI probe** (telemetry `GpuDelegate::DelegatePrepare`
++ error reporter, T = 1387 op đọc từ flatbuffer) chạy trước khi tạo delegate; vì vậy trên máy thật
+GPU khởi tạo thành công, kết quả có thể trả `partitionKnown = true` kèm G/T thật đã được probe xác
+minh. Trên emulator hoặc khi probe fail, engine vẫn trả `partitionKnown = false` (UNKNOWN); app hiển
+thị "chưa xác định phân vùng" thay vì đoán. **Không** suy ra Full GPU chỉ từ việc `CompatibilityList`
 báo thiết bị hỗ trợ — hỗ trợ delegate không đồng nghĩa delegate nhận 100% graph.
 
 ---
@@ -135,18 +138,21 @@ báo thiết bị hỗ trợ — hỗ trợ delegate không đồng nghĩa deleg
 | Kịch bản | Cách app gọi / điều kiện dán nhãn | Đo trên emulator |
 |---|---|---|
 | **CPU-only** | `Backend.CPU`; `Result.backend = CPU` | Có — số thật, nhãn "Emulator CPU" |
-| **Full GPU** | `Backend.GPU` và `partitionKnown = true, fullGpu = true` (chưa xảy ra: engine GPU luôn `partitionKnown = false`) | Không — PENDING trên emulator; máy thật đo thật nhưng nhãn "phân vùng chưa xác định" |
-| **Hybrid** | `Backend.GPU` với `partitionKnown = true, fullGpu = false` (không có `Backend.HYBRID`) | Không — PENDING vì GPU luôn `partitionKnown = false`, không xác minh được partial delegation |
+| **Full GPU** | `Backend.GPU` và `partitionKnown = true, fullGpu = true` (từ `f77045f` có thể xảy ra trên máy thật nhờ JNI probe; emulator/probe fail vẫn false) | Không — PENDING trên emulator; máy thật đo thật và gán nhãn theo `G==T` |
+| **Hybrid** | `Backend.GPU` với `partitionKnown = true, fullGpu = false` (không có `Backend.HYBRID` — không ép được chạy lai) | Không — PENDING (không ép được); số Hybrid thật chỉ xuất hiện nếu lần chạy GPU thực tế phân vùng một phần |
 | **AUTO fallback** | `Result.backend = CPU`, `fallbackReason != null` | Không tính là GPU; app ghi rõ fallback |
 
 - Mỗi kịch bản benchmark chạy độc lập: tạo engine một lần → warm-up 5 → đo 50 → hiển thị trung bình.
 - **API đã có (mục 6)**: app chỉ gán nhãn **Full GPU** khi engine xác nhận `fullGpu = true`; chỉ gán
-  nhãn **Hybrid** khi `partitionKnown = true` và `fullGpu = false`. Với LiteRT 1.4.2, GPU luôn trả
-  `partitionKnown = false` nên thực tế nhãn là "phân vùng chưa xác định" — không điền số giả.
-- **Hành vi hiện tại**: Full GPU nếu `Backend.GPU` khởi tạo thành công thì app vẫn đo thật 5+50 và hiển
-  thị số thật kèm cảnh báo phân vùng chưa xác minh, **không dán nhãn khẳng định "Full GPU"**; nếu init
-  fail → PENDING kèm lý do, không chạy, không số. Hybrid **luôn** PENDING (cả emulator lẫn máy thật)
-  vì GPU luôn `partitionKnown = false` và engine không có `Backend.HYBRID`.
+  nhãn **Hybrid** khi `partitionKnown = true` và `fullGpu = false`. Từ commit `f77045f`, JNI probe
+  (telemetry + error reporter, T=1387) có thể trả `partitionKnown = true` kèm G/T thật trên máy thật;
+  emulator hoặc probe fail vẫn `partitionKnown = false` → nhãn "phân vùng chưa xác định", không điền
+  số giả.
+- **Hành vi hiện tại**: Full GPU nếu `Backend.GPU` khởi tạo thành công thì app đo thật 5+50; nếu probe
+  báo `fullGpu = true` thì dán nhãn khẳng định "Full GPU", ngược lại hiển thị số thật kèm cảnh báo
+  "phân vùng chưa xác định"; nếu init fail → PENDING kèm lý do, không chạy, không số. Hybrid **luôn**
+  PENDING ở thẻ riêng (không ép được chạy lai — engine không có `Backend.HYBRID`); số Hybrid thật chỉ
+  ghi nhận từ lần chạy GPU có phân vùng một phần (hiển thị kèm chú thích trên thẻ Full GPU).
 - Trên emulator, GPU delegate không khởi tạo được nên Full GPU hiển thị PENDING kèm lý do, không chạy
   50 lượt và không hiển thị số.
 
@@ -232,7 +238,7 @@ hiện theo chỉ đạo chủ dự án); TV1 vẫn nên review/xác nhận.
 | Hạng mục | Đề xuất của TV3 | Kết quả đã triển khai | Trạng thái |
 |---|---|---|---|
 | Q1 — Hình dạng API / tên field | `Result` thêm `partitionKnown`, `fullGpu`, (`gpuPercentage`) | Chỉ Phương án B (thêm field vào `Result`); giữ nguyên tên field đề xuất `partitionKnown`, `fullGpu`, `gpuOpCount`, `totalOpCount`, `gpuPercentage`; sentinel `-1` (`-1f` cho `gpuPercentage`) | CHỐT |
-| Q2 — Thời điểm có thông tin | sau init hoặc từ lần warm-up đầu, ổn định cho 50 lượt | Không có thông tin phân vùng ở thời điểm nào — LiteRT 1.4.2 Java không có cơ chế (không có bộ đếm delegate/partition, không đọc được log native); GPU luôn `partitionKnown = false` | CHỐT |
+| Q2 — Thời điểm có thông tin | sau init hoặc từ lần warm-up đầu, ổn định cho 50 lượt | Có, ngay sau init engine: từ commit `f77045f`, probe JNI (telemetry + error reporter + T = 1387 từ flatbuffer) chạy trước delegate và được cache theo cặp model/options. Trên máy thật GPU thành công có thể trả `partitionKnown = true` kèm G/T thật (ổn định cho 50 lượt nhờ cache); emulator/probe fail trả `partitionKnown = false` (UNKNOWN) | CHỐT (cập nhật `f77045f`) |
 | Q3 — Báo lỗi init GPU | giữ exception + phân biệt unsupported/khác | Giữ mô hình lỗi hiện tại: `Backend.GPU` ném `IllegalStateException("GPU initialization failed", cause)`; `AUTO` fallback kèm `fallbackReason` (không thêm exception type/hàm static; app dùng message/cause). Q3.3: AUTO fallback về CPU (và CPU thường) trả `partitionKnown = true, fullGpu = false, gpuOpCount = 0, gpuPercentage = 0` (`totalOpCount = -1`) | CHỐT |
 | Q4 — Ngữ nghĩa `HYBRID` | tuỳ khả năng delegate; có thể bỏ nếu chỉ cần `Result` | Không thêm `Backend.HYBRID`: không ép được partial delegation từ Java (`GpuDelegateFactory.Options` không có tuỳ chọn max-partitions); chấp nhận theo proposal, chỉ dùng thông tin phân vùng trong `Result` | CHỐT |
 | Q5 — Phạm vi/độ chính xác | đúng cho 5 task, định nghĩa theo node | GPU: không có số liệu op (xem Q2) nên luôn "chưa xác định" cho mọi task/ảnh; CPU: toàn bộ graph chạy CPU nên `gpuOpCount = 0` cho mọi task | ĐÓNG (giới hạn bởi Q2) |

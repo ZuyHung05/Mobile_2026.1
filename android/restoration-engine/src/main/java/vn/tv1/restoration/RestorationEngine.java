@@ -185,9 +185,11 @@ public final class RestorationEngine implements AutoCloseable {
                 }
                 GpuDelegate.Options gpuOptions = compatibility.getBestOptionsForThisDevice();
                 gpuOptions.setPrecisionLossAllowed(false);
-                // Measure the partition before the engine's own delegate/interpreter exist. The
-                // probe releases its temporary GPU context before returning, so GPU contexts are
-                // never live at the same time.
+                // Measure the partition before this engine creates its own delegate/interpreter.
+                // The probe releases its temporary GPU context before returning; the static probe
+                // lock only serializes probes against one another. A live GPU delegate from another
+                // engine instance can still coexist (LiteRT handles multiple GPU contexts), which
+                // is fine: this probe runs first and only needs its own temporary context.
                 partitionInfo = probeGpuPartition();
                 gpuDelegate = new GpuDelegate(gpuOptions);
                 options.addDelegate(gpuDelegate);
@@ -218,10 +220,14 @@ public final class RestorationEngine implements AutoCloseable {
      * Runs the native probe once per model/options pair and returns the cached result.
      *
      * <p>The probe resolves the LiteRT C API with dlopen and creates a GPU delegate with
-     * {@code TfLiteGpuDelegateV2Create(nullptr)}. That is {@code TfLiteGpuDelegateOptionsV2Default}
-     * (max_delegated_partitions=1, quantized models allowed, no precision loss), which is exactly
-     * what the Java options above resolve to: the Java defaults with
-     * {@code setPrecisionLossAllowed(false)}.
+     * {@code TfLiteGpuDelegateV2Create(nullptr)}, i.e. {@code TfLiteGpuDelegateOptionsV2Default()}
+     * (max_delegated_partitions=1, quantized models allowed, is_precision_loss_allowed=true,
+     * FAST_SINGLE_ANSWER). The Java options above resolve to the same effective configuration: the
+     * Java-to-native bridge never writes is_precision_loss_allowed, so it keeps the default true;
+     * {@code setPrecisionLossAllowed(false)} only means the bridge does not override the inference
+     * preference to MIN_LATENCY/MIN_MEMORY_USAGE. Maintenance warning: if the engine ever calls
+     * {@code setPrecisionLossAllowed(true)}, the bridge starts overriding the priority and this
+     * probe must be updated to match.
      */
     private GpuPartitionProbe.PartitionInfo probeGpuPartition() {
         String key = "instructir/instructir-7d-fp32.tflite:" + model.capacity() +
@@ -371,6 +377,10 @@ public final class RestorationEngine implements AutoCloseable {
  * {@code GpuDelegate::DelegatePrepare} telemetry setting. The runtime error reporter is used as a
  * cross-check when the delegate reports unsupported ops. Every failure path returns UNKNOWN; the
  * probe never guesses and never crashes when the native libraries or symbols are unavailable.
+ *
+ * <p>ABI note: {@code libgpu_partition_probe.so} is only packaged for {@code arm64-v8a} and
+ * {@code x86_64}. On any other ABI {@code System.loadLibrary} fails and the probe fails closed to
+ * UNKNOWN, so the official benchmark device should be arm64.
  *
  * <p>This class is declared in RestorationEngine.java, as a package-private top-level class, so
  * that the host JVM harness (android/tests/run_host_engine_test.sh), which compiles only

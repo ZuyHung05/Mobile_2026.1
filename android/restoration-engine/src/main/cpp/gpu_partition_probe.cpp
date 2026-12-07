@@ -8,9 +8,14 @@
  *   2. The TfLiteInterpreterOptions gets an error reporter and a telemetry profiler.
  *   3. A GPU delegate is added with TfLiteGpuDelegateV2Create(nullptr). nullptr selects
  *      TfLiteGpuDelegateOptionsV2Default(), which is byte-for-byte the configuration the engine's
- *      Java GpuDelegate uses: the Java options are defaults with precision-loss disabled, and the
- *      JNI layer maps that to is_precision_loss_allowed=false, ENABLE_QUANT, FAST_SINGLE_ANSWER
- *      and max_delegated_partitions=1.
+ *      Java GpuDelegate ends up with in the current setup. The Java-to-native bridge never writes
+ *      is_precision_loss_allowed: the field keeps its default true even though the engine calls
+ *      setPrecisionLossAllowed(false). That call only means the bridge does not override the
+ *      inference preference to MIN_LATENCY/MIN_MEMORY_USAGE, so both paths resolve to the same
+ *      effective options (is_precision_loss_allowed=true, ENABLE_QUANT, FAST_SINGLE_ANSWER and
+ *      max_delegated_partitions=1). Maintenance warning: if the engine ever switches to
+ *      setPrecisionLossAllowed(true), the bridge starts overriding the priority and this probe
+ *      must be updated to match.
  *   4. TfLiteInterpreterCreate runs delegate preparation, which reports
  *      "GpuDelegate::DelegatePrepare" telemetry (exact number of original nodes delegated) and,
  *      when some nodes are unsupported, an error message containing the runtime total.

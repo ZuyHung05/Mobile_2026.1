@@ -281,6 +281,9 @@ thức phải đo trên điện thoại thật (nhóm C).
   thẻ Hybrid luôn PENDING, số Hybrid thật chỉ được ghi nhận ở thẻ Full GPU nếu lần chạy GPU thực tế
   phân vùng một phần. Chưa có số liệu chính thức trên máy thật; không dùng số trên emulator thay cho
   máy thật.
+- **ABI của probe JNI:** `libgpu_partition_probe.so` chỉ đóng gói cho `arm64-v8a` + `x86_64`; thiết bị
+  benchmark chính thức nên là **arm64** — ABI khác probe fail-closed về UNKNOWN (`partitionKnown =
+  false`), app hiển thị "phân vùng chưa xác định" thay vì đoán.
 - Model ~64 MB nằm trong APK và phải để **không nén** (`noCompress += "tflite"`) vì engine đọc bằng
   `AssetManager.openFd`.
 - Đây là bản **debug**; APK release hoàn chỉnh thuộc công việc đóng gói C4.
