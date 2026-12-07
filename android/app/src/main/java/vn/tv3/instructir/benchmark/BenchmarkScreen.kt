@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +34,6 @@ import vn.tv1.restoration.RestorationEngine
 import vn.tv3.instructir.restoration.TestImage
 import vn.tv3.instructir.restoration.TestImageGallery
 import vn.tv3.instructir.restoration.TestImageRepository
-import vn.tv3.instructir.ui.components.BackendSelector
 import vn.tv3.instructir.ui.components.TaskSelector
 import vn.tv3.instructir.ui.components.displayName
 
@@ -60,21 +58,23 @@ fun BenchmarkRoute(modifier: Modifier = Modifier) {
     BenchmarkScreen(
         state = state,
         onTaskSelected = viewModel::selectTask,
-        onBackendSelected = viewModel::selectBackend,
         onImageSelected = viewModel::selectImage,
-        onRun = viewModel::runBenchmark,
+        onRunScenario = viewModel::runBenchmark,
         onCancel = viewModel::cancel,
         modifier = modifier,
     )
 }
 
+/**
+ * Màn hình Benchmark với **3 kịch bản độc lập**: Full GPU / Hybrid / CPU-only.
+ * Mỗi kịch bản có nút chạy riêng và thẻ kết quả riêng; chỉ một kịch bản chạy tại một thời điểm.
+ */
 @Composable
 fun BenchmarkScreen(
     state: BenchmarkUiState,
     onTaskSelected: (RestorationEngine.Task) -> Unit,
-    onBackendSelected: (RestorationEngine.Backend) -> Unit,
     onImageSelected: (TestImage) -> Unit,
-    onRun: () -> Unit,
+    onRunScenario: (BenchmarkScenario) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -91,9 +91,11 @@ fun BenchmarkScreen(
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            text = "Quy trình đo của đồ án: khởi tạo engine trước (không tính thời gian load " +
-                "model vào latency) → warm-up 5 lần → đo 50 lần. Mỗi lượt đo là end-to-end " +
-                "ở mức app (tiền xử lý + inference + hậu xử lý trong engine).",
+            text = "Kiểm tra 3 kịch bản độc lập: Full GPU, Hybrid, CPU-only. Mỗi lần chạy " +
+                "dùng đúng quy trình của đồ án: khởi tạo engine một lần trước khi đo (init " +
+                "không cộng vào latency) → warm-up 5 lần → đo 50 lần → trung bình các lượt đo. " +
+                "Mỗi lượt đo là end-to-end ở mức app (tiền xử lý + inference + hậu xử lý " +
+                "trong engine).",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -101,41 +103,11 @@ fun BenchmarkScreen(
         ConfigCard(
             state = state,
             onTaskSelected = onTaskSelected,
-            onBackendSelected = onBackendSelected,
             onImageSelected = onImageSelected,
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Button(
-                onClick = onRun,
-                enabled = state.canRun,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(if (state.isRunning) "Đang chạy…" else "Chạy benchmark (5 warm-up + 50 đo)")
-            }
-            if (state.isRunning) {
-                OutlinedButton(
-                    onClick = onCancel,
-                    enabled = !state.cancelRequested,
-                ) {
-                    Text(if (state.cancelRequested) "Đang hủy…" else "Hủy")
-                }
-            }
-        }
-
-        if (state.isRunning) {
-            RunningCard(state = state)
-        }
-
         state.errorMessage?.let { message ->
-            ErrorCard(message = message)
-        }
-
-        state.result?.let { result ->
-            ResultCard(result = result)
+            ErrorNotice(message = message)
         }
 
         state.infoMessage?.let { message ->
@@ -146,7 +118,24 @@ fun BenchmarkScreen(
             )
         }
 
-        PendingCard()
+        BenchmarkScenario.displayOrder.forEach { scenario ->
+            val scenarioState = state.scenarioState(scenario)
+            val isRunning = state.runningScenario == scenario
+            ScenarioCard(
+                scenario = scenario,
+                scenarioState = scenarioState,
+                isRunning = isRunning,
+                cancelRequested = state.cancelRequested,
+                progressLabel = if (isRunning) {
+                    state.progressLabel ?: "Đang khởi tạo engine…"
+                } else {
+                    null
+                },
+                canRun = state.canRunScenario(scenario),
+                onRun = { onRunScenario(scenario) },
+                onCancel = onCancel,
+            )
+        }
     }
 }
 
@@ -154,7 +143,6 @@ fun BenchmarkScreen(
 private fun ConfigCard(
     state: BenchmarkUiState,
     onTaskSelected: (RestorationEngine.Task) -> Unit,
-    onBackendSelected: (RestorationEngine.Backend) -> Unit,
     onImageSelected: (TestImage) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -169,15 +157,9 @@ private fun ConfigCard(
                 onSelected = onTaskSelected,
                 enabled = !state.isRunning,
             )
-            Text("Backend", style = MaterialTheme.typography.titleSmall)
-            BackendSelector(
-                selected = state.backend,
-                onSelected = onBackendSelected,
-                enabled = !state.isRunning,
-            )
             Text(
-                text = "AUTO: thử GPU trước, fallback CPU kèm lý do. Backend thực tế được " +
-                    "hiển thị trong kết quả; AUTO fallback CPU không tính là GPU.",
+                text = "Backend cố định theo từng kịch bản: Full GPU → GPU, CPU-only → CPU, " +
+                    "Hybrid → chưa có API engine (PENDING).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -213,8 +195,7 @@ private fun ConfigCard(
                 )
             }
             Text(
-                text = "Task đang chọn: ${state.task.displayName()} · " +
-                    "Backend đang chọn: ${state.backend.displayName()}",
+                text = "Task đang chọn: ${state.task.displayName()}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -222,46 +203,231 @@ private fun ConfigCard(
     }
 }
 
+/** Một kịch bản = nút chạy riêng + thẻ kết quả riêng. */
 @Composable
-private fun RunningCard(state: BenchmarkUiState) {
+private fun ScenarioCard(
+    scenario: BenchmarkScenario,
+    scenarioState: ScenarioUiState,
+    isRunning: Boolean,
+    cancelRequested: Boolean,
+    progressLabel: String?,
+    canRun: Boolean,
+    onRun: () -> Unit,
+    onCancel: () -> Unit,
+) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                )
                 Text(
-                    text = state.progressLabel ?: "Đang khởi tạo engine…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
+                    text = scenario.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
                 )
+                ScenarioStatusBadge(status = scenarioState.status)
             }
             Text(
-                text = "Engine được tạo một lần trước khi đo và đóng sau lượt cuối. " +
-                    "Hủy có hiệu lực sau lượt restore đang chạy.",
+                text = scenario.description,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "Backend yêu cầu: " +
+                    (scenario.requestedBackend?.name ?: "chưa có (engine chưa hỗ trợ)"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    onClick = onRun,
+                    enabled = canRun,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        when {
+                            scenario == BenchmarkScenario.HYBRID -> "Chưa hỗ trợ (PENDING)"
+                            isRunning -> "Đang chạy…"
+                            scenarioState.status == ScenarioStatus.SUCCESS ->
+                                "Chạy lại ${scenario.label}"
+                            else -> "Chạy ${scenario.label}"
+                        },
+                    )
+                }
+                if (isRunning) {
+                    OutlinedButton(
+                        onClick = onCancel,
+                        enabled = !cancelRequested,
+                    ) {
+                        Text(if (cancelRequested) "Đang hủy…" else "Hủy")
+                    }
+                }
+            }
+
+            if (isRunning) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = progressLabel ?: "Đang khởi tạo engine…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                Text(
+                    text = "Engine được tạo một lần trước khi đo và đóng sau lượt cuối. " +
+                        "Hủy có hiệu lực sau lượt restore đang chạy.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            scenarioState.errorMessage?.let { message ->
+                ErrorNotice(message = message)
+            }
+
+            when (scenarioState.status) {
+                ScenarioStatus.SUCCESS -> scenarioState.result?.let { result ->
+                    ResultDetails(result = result)
+                }
+
+                ScenarioStatus.PENDING -> PendingNotice(
+                    reason = scenarioState.pendingReason
+                        ?: "Chưa có số liệu xác minh cho kịch bản này.",
+                )
+
+                ScenarioStatus.IDLE -> Text(
+                    text = "Chưa chạy — bấm \"Chạy ${scenario.label}\" để đo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                ScenarioStatus.ERROR -> Text(
+                    text = "Lần chạy này không có số liệu trung bình.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                ScenarioStatus.RUNNING -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultDetails(result: BenchmarkResultUi) {
+    HorizontalDivider()
+    Text(
+        text = "Trung bình (ms): ${result.averageLabel}",
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Text(
+        text = result.latencyLabel,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (result.isMultiPatch) {
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = "Ảnh nhiều patch (${result.imageWidth}×${result.imageHeight} > " +
+                    "${BenchmarkOutcome.PATCH_SIZE}×${BenchmarkOutcome.PATCH_SIZE}): " +
+                    "số liệu là end-to-end latency, không phải latency inference thuần.",
+                modifier = Modifier.padding(12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
+
+    InfoRow("Số lượt đo", "${result.measuredRuns} (+ ${result.warmupRuns} warm-up)")
+    InfoRow("Thiết bị", result.deviceModel)
+    InfoRow("Nhãn thiết bị/backend", result.deviceLabel)
+    InfoRow("Backend thực tế", result.actualBackend.displayName())
+    if (result.actualBackend == RestorationEngine.Backend.GPU) {
+        Text(
+            text = "Engine xác nhận GPU delegate khởi tạo thành công; mức phân vùng graph " +
+                "thực tế cần xác minh thêm bằng log thiết bị (theo ghi chú của engine TV1).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    InfoRow("Fallback", result.fallbackReason ?: "Không")
+    InfoRow(
+        "Khởi tạo engine (không tính latency)",
+        "${result.engineInitMs} ms",
+    )
+    InfoRow(
+        "Min / trung vị / max (ms)",
+        "${result.minMs} / ${result.medianLabel} / ${result.maxMs}",
+    )
+    InfoRow("Ảnh đo", "${result.imageWidth}×${result.imageHeight}")
+    Text(
+        text = "Tổng thời gian cả lần chạy (init + warm-up + đo): ${result.totalElapsedMs} ms",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun PendingNotice(reason: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "PENDING — chưa có số liệu",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                text = "Không điền số khi chưa xác minh trên cấu hình này.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                text = "Lý do: $reason",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
         }
     }
 }
 
 @Composable
-private fun ErrorCard(message: String) {
+private fun ErrorNotice(message: String) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Text(
-            text = "Lỗi: $message",
+            text = "LỖI: $message",
             modifier = Modifier.padding(14.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onErrorContainer,
@@ -270,115 +436,43 @@ private fun ErrorCard(message: String) {
 }
 
 @Composable
-private fun ResultCard(result: BenchmarkResultUi) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("Kết quả (chạy thật)", style = MaterialTheme.typography.titleMedium)
-
-            Text(
-                text = "Trung bình (ms): ${result.averageLabel}",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = result.latencyLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (result.isMultiPatch) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "Ảnh nhiều patch (${result.imageWidth}×${result.imageHeight} > " +
-                            "${BenchmarkOutcome.PATCH_SIZE}×${BenchmarkOutcome.PATCH_SIZE}): " +
-                            "số liệu là end-to-end latency, không phải latency inference thuần.",
-                        modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-            }
-
-            HorizontalDivider()
-            InfoRow("Số lượt đo", "${result.measuredRuns} (+ ${result.warmupRuns} warm-up)")
-            InfoRow("Thiết bị", result.deviceModel)
-            InfoRow("Nhãn thiết bị/backend", result.deviceLabel)
-            InfoRow("Backend thực tế", result.actualBackend.displayName())
-            InfoRow(
-                label = "Fallback",
-                value = result.fallbackReason ?: "Không",
-            )
-            result.fallbackReason?.let { reason ->
-                Text(
-                    text = "Lý do fallback: $reason",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            HorizontalDivider()
-            InfoRow("Ảnh đo", "${result.imageWidth}×${result.imageHeight}")
-            InfoRow(
-                "Khởi tạo engine (không tính latency)",
-                "${result.engineInitMs} ms",
-            )
-            InfoRow(
-                "Min / trung vị / max (ms)",
-                "${result.minMs} / ${result.medianLabel} / ${result.maxMs}",
-            )
-            Text(
-                text = "Tổng thời gian cả lần chạy (init + warm-up + đo): ${result.totalElapsedMs} ms",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+private fun ScenarioStatusBadge(status: ScenarioStatus) {
+    val colorScheme = MaterialTheme.colorScheme
+    val (text, container, content) = when (status) {
+        ScenarioStatus.IDLE -> Triple(
+            "CHƯA CHẠY",
+            colorScheme.surfaceVariant,
+            colorScheme.onSurfaceVariant,
+        )
+        ScenarioStatus.RUNNING -> Triple(
+            "ĐANG CHẠY",
+            colorScheme.tertiaryContainer,
+            colorScheme.onTertiaryContainer,
+        )
+        ScenarioStatus.SUCCESS -> Triple(
+            "ĐÃ ĐO",
+            colorScheme.primaryContainer,
+            colorScheme.onPrimaryContainer,
+        )
+        ScenarioStatus.PENDING -> Triple(
+            "PENDING",
+            colorScheme.secondaryContainer,
+            colorScheme.onSecondaryContainer,
+        )
+        ScenarioStatus.ERROR -> Triple(
+            "LỖI",
+            colorScheme.errorContainer,
+            colorScheme.onErrorContainer,
+        )
     }
-}
-
-@Composable
-private fun PendingCard() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = "Cấu hình chưa xác minh — PENDING",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            Text(
-                text = "GPU trên điện thoại thật: PENDING",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            Text(
-                text = "Hybrid/AUTO-GPU trên điện thoại thật: PENDING",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            Text(
-                text = "Benchmark máy thật (CPU/GPU/Hybrid): PENDING",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-            Text(
-                text = "GPU trên emulator: không khả dụng — engine fail init, app hiển thị " +
-                    "lỗi và không ghi số. AUTO fallback CPU không được tính là GPU.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-        }
+    Surface(color = container, shape = RoundedCornerShape(50)) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = content,
+        )
     }
 }
 

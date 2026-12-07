@@ -7,7 +7,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -67,21 +66,29 @@ data class BenchmarkResultUi(
 
 data class BenchmarkUiState(
     val task: RestorationEngine.Task = RestorationEngine.Task.DENOISING,
-    val backend: RestorationEngine.Backend = RestorationEngine.Backend.CPU,
     val testImages: List<TestImage> = emptyList(),
     val selectedImage: TestImage? = null,
-    val isRunning: Boolean = false,
+    /** Kịch bản đang chạy; null khi rảnh. Chỉ một kịch bản chạy tại một thời điểm. */
+    val runningScenario: BenchmarkScenario? = null,
     val cancelRequested: Boolean = false,
     val phase: BenchmarkPhase? = null,
     val progressCompleted: Int = 0,
     val progressTotal: Int = 0,
-    val result: BenchmarkResultUi? = null,
+    /** Trạng thái/kết quả riêng của từng kịch bản, giữ độc lập giữa các lần chạy. */
+    val scenarioStates: Map<BenchmarkScenario, ScenarioUiState> = initialScenarioStates(),
+    /** Lỗi cấu hình cấp màn hình (VD chưa chọn ảnh). */
     val errorMessage: String? = null,
     val infoMessage: String? = null,
 ) {
-    /** Chỉ cho chạy khi đã chọn ảnh và không có benchmark nào đang chạy. */
-    val canRun: Boolean
-        get() = !isRunning && selectedImage != null
+    val isRunning: Boolean get() = runningScenario != null
+
+    /** Chỉ cho chạy khi đã chọn ảnh và không có kịch bản nào đang chạy. */
+    val canRun: Boolean get() = !isRunning && selectedImage != null
+
+    fun canRunScenario(scenario: BenchmarkScenario): Boolean = canRun && scenario.runnable
+
+    fun scenarioState(scenario: BenchmarkScenario): ScenarioUiState =
+        scenarioStates[scenario] ?: ScenarioUiState(scenario)
 
     /** "Warm-up 3/5" hoặc "Đo 12/50" trong lúc chạy; null khi rảnh. */
     val progressLabel: String?
@@ -95,9 +102,12 @@ data class BenchmarkUiState(
 }
 
 /**
- * ViewModel màn hình Benchmark. Toàn bộ vòng đời engine nằm trong [BenchmarkExecutor]
- * (mặc định [BenchmarkRunner]) chạy trên worker `Dispatchers.Default`; ViewModel chỉ
- * điều phối StateFlow và không bao giờ gọi engine trên UI thread.
+ * ViewModel màn hình Benchmark với 3 kịch bản độc lập (Full GPU / Hybrid / CPU-only).
+ *
+ * Toàn bộ vòng đời engine nằm trong [BenchmarkExecutor] (mặc định [BenchmarkRunner]) chạy trên
+ * worker `Dispatchers.Default`; ViewModel chỉ điều phối StateFlow và không bao giờ gọi engine
+ * trên UI thread. Mỗi kịch bản có trạng thái/kết quả riêng, nhưng chỉ một kịch bản được chạy
+ * tại một thời điểm để tránh tranh chấp tài nguyên và làm sai số đo.
  */
 class BenchmarkViewModel(
     private val executor: BenchmarkExecutor,
@@ -120,9 +130,17 @@ class BenchmarkViewModel(
             val defaultImage = images.firstOrNull {
                 it.suggestedTask == RestorationEngine.Task.DENOISING
             } ?: images.firstOrNull()
+            val selection = stillThere ?: defaultImage
+            val selectionChanged = selection?.assetPath != current.selectedImage?.assetPath
             current.copy(
                 testImages = images,
-                selectedImage = stillThere ?: defaultImage,
+                selectedImage = selection,
+                // Đổi ảnh đo thì kết quả cũ không còn tương ứng — không để người đọc nhầm.
+                scenarioStates = if (selectionChanged) {
+                    current.scenarioStates.resetRunnableScenarios()
+                } else {
+                    current.scenarioStates
+                },
             )
         }
     }
@@ -130,58 +148,106 @@ class BenchmarkViewModel(
     fun selectImage(image: TestImage) {
         if (_uiState.value.isRunning) return
         _uiState.update {
-            it.copy(selectedImage = image, result = null, errorMessage = null)
+            it.copy(
+                selectedImage = image,
+                scenarioStates = it.scenarioStates.resetRunnableScenarios(),
+                errorMessage = null,
+                infoMessage = null,
+            )
         }
     }
 
     fun selectTask(task: RestorationEngine.Task) {
         if (_uiState.value.isRunning) return
         // Đổi cấu hình thì kết quả cũ không còn tương ứng — không để người đọc nhầm.
-        _uiState.update { it.copy(task = task, result = null, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                task = task,
+                scenarioStates = it.scenarioStates.resetRunnableScenarios(),
+                errorMessage = null,
+                infoMessage = null,
+            )
+        }
     }
 
-    fun selectBackend(backend: RestorationEngine.Backend) {
-        if (_uiState.value.isRunning) return
-        _uiState.update { it.copy(backend = backend, result = null, errorMessage = null) }
-    }
-
-    fun runBenchmark() {
+    /**
+     * Chạy đúng một kịch bản. Hybrid không có API engine nên tuyệt đối không gọi executor:
+     * thẻ Hybrid luôn PENDING kèm ghi chú gửi TV1, không có số giả.
+     */
+    fun runBenchmark(scenario: BenchmarkScenario) {
         val snapshot = _uiState.value
         if (snapshot.isRunning) return
+
+        val backend = scenario.requestedBackend
+        if (!scenario.runnable || backend == null) {
+            _uiState.update {
+                it.copy(
+                    scenarioStates = it.scenarioStates.withScenario(
+                        ScenarioUiState(
+                            scenario = scenario,
+                            status = ScenarioStatus.PENDING,
+                            pendingReason = HYBRID_PENDING_REASON,
+                        ),
+                    ),
+                )
+            }
+            return
+        }
+
         val image = snapshot.selectedImage
         if (image == null) {
             _uiState.update {
                 it.copy(
-                    result = null,
                     errorMessage = "Chưa chọn ảnh test. Hãy chọn một ảnh ở mục ảnh test.",
+                    infoMessage = null,
                 )
             }
             return
         }
 
         benchmarkJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isRunning = true,
+            _uiState.update { current ->
+                current.copy(
+                    runningScenario = scenario,
                     cancelRequested = false,
                     phase = null,
                     progressCompleted = 0,
                     progressTotal = 0,
-                    result = null,
                     errorMessage = null,
                     infoMessage = "Đang tải ảnh test ${image.fileName}…",
+                    scenarioStates = current.scenarioStates.withScenario(
+                        ScenarioUiState(scenario = scenario, status = ScenarioStatus.RUNNING),
+                    ),
                 )
             }
             try {
                 val bitmap = imageLoader.load(image)
-                    ?: throw IOException("Không đọc được ảnh test ${image.fileName}.")
+                if (bitmap == null) {
+                    val message = "Không đọc được ảnh test ${image.fileName}."
+                    _uiState.update { current ->
+                        current.copy(
+                            runningScenario = null,
+                            cancelRequested = false,
+                            phase = null,
+                            scenarioStates = current.scenarioStates.withScenario(
+                                ScenarioUiState(
+                                    scenario = scenario,
+                                    status = ScenarioStatus.ERROR,
+                                    errorMessage = message,
+                                ),
+                            ),
+                            infoMessage = null,
+                        )
+                    }
+                    return@launch
+                }
                 _uiState.update {
                     it.copy(infoMessage = "Đang khởi tạo engine (không tính vào latency)…")
                 }
 
-                executor.run(
+                val result = executor.run(
                     config = BenchmarkConfig(
-                        backend = snapshot.backend,
+                        backend = backend,
                         task = snapshot.task,
                         imageWidth = image.width,
                         imageHeight = image.height,
@@ -199,60 +265,95 @@ class BenchmarkViewModel(
                             )
                         }
                     },
-                ).fold(
+                )
+                result.fold(
                     onSuccess = { outcome ->
-                        _uiState.update {
-                            it.copy(
-                                isRunning = false,
+                        _uiState.update { current ->
+                            current.copy(
+                                runningScenario = null,
                                 cancelRequested = false,
                                 phase = null,
-                                result = outcome.toUi(deviceInfo),
+                                scenarioStates = current.scenarioStates.withScenario(
+                                    ScenarioUiState(
+                                        scenario = scenario,
+                                        status = ScenarioStatus.SUCCESS,
+                                        result = outcome.toUi(deviceInfo),
+                                    ),
+                                ),
                                 errorMessage = null,
-                                infoMessage = "Benchmark hoàn tất: ${outcome.warmupRuns} lượt warm-up + " +
+                                infoMessage = "Benchmark ${scenario.label} hoàn tất: " +
+                                    "${outcome.warmupRuns} lượt warm-up + " +
                                     "${outcome.measuredRuns} lượt đo.",
                             )
                         }
                     },
                     onFailure = { error ->
                         if (error is CancellationException) throw error
-                        _uiState.update {
-                            it.copy(
-                                isRunning = false,
+                        val message = "Không chạy được benchmark ${scenario.label}: " +
+                            error.toUserMessage()
+                        _uiState.update { current ->
+                            current.copy(
+                                runningScenario = null,
                                 cancelRequested = false,
                                 phase = null,
-                                result = null,
-                                errorMessage = "Không chạy được benchmark: ${error.toUserMessage()}",
+                                scenarioStates = current.scenarioStates.withScenario(
+                                    scenarioFailure(scenario, error, message),
+                                ),
+                                errorMessage = null,
                                 infoMessage = null,
                             )
                         }
                     },
                 )
             } catch (cancellation: CancellationException) {
-                _uiState.update {
-                    it.copy(
-                        isRunning = false,
+                _uiState.update { current ->
+                    current.copy(
+                        runningScenario = null,
                         cancelRequested = false,
                         phase = null,
-                        result = null,
-                        infoMessage = "Đã hủy benchmark; engine đã được đóng. " +
+                        scenarioStates = current.scenarioStates.withScenario(
+                            ScenarioUiState(scenario = scenario),
+                        ),
+                        infoMessage = "Đã hủy benchmark ${scenario.label}; engine đã được đóng. " +
                             "Không hiển thị kết quả trung bình vì chưa đủ lượt đo.",
                     )
                 }
                 throw cancellation
             } catch (error: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isRunning = false,
+                val message = "Không chạy được benchmark ${scenario.label}: " +
+                    error.toUserMessage()
+                _uiState.update { current ->
+                    current.copy(
+                        runningScenario = null,
                         cancelRequested = false,
                         phase = null,
-                        result = null,
-                        errorMessage = "Không chạy được benchmark: ${error.toUserMessage()}",
+                        scenarioStates = current.scenarioStates.withScenario(
+                            scenarioFailure(scenario, error, message),
+                        ),
                         infoMessage = null,
                     )
                 }
             } finally {
-                if (_uiState.value.isRunning) {
-                    _uiState.update { it.copy(isRunning = false, cancelRequested = false) }
+                // Lưới an toàn: không bao giờ để UI kẹt ở trạng thái "đang chạy".
+                _uiState.update { current ->
+                    if (current.runningScenario != scenario) {
+                        current
+                    } else {
+                        current.copy(
+                            runningScenario = null,
+                            cancelRequested = false,
+                            phase = null,
+                            scenarioStates = if (
+                                current.scenarioStates[scenario]?.status == ScenarioStatus.RUNNING
+                            ) {
+                                current.scenarioStates.withScenario(
+                                    ScenarioUiState(scenario = scenario),
+                                )
+                            } else {
+                                current.scenarioStates
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -289,6 +390,29 @@ class BenchmarkViewModel(
             }
         }
     }
+}
+
+/**
+ * Lỗi của kịch bản: Full GPU không init được (thường gặp trên emulator) vẫn phải giữ thẻ
+ * kết quả ở PENDING kèm lý do — không điền số. CPU lỗi là ERROR thông thường.
+ */
+private fun scenarioFailure(
+    scenario: BenchmarkScenario,
+    error: Throwable,
+    message: String,
+): ScenarioUiState = if (scenario == BenchmarkScenario.FULL_GPU) {
+    ScenarioUiState(
+        scenario = scenario,
+        status = ScenarioStatus.PENDING,
+        pendingReason = "GPU không khởi tạo được trên thiết bị này: ${error.toUserMessage()}",
+        errorMessage = message,
+    )
+} else {
+    ScenarioUiState(
+        scenario = scenario,
+        status = ScenarioStatus.ERROR,
+        errorMessage = message,
+    )
 }
 
 private fun BenchmarkOutcome.toUi(device: DeviceInfo): BenchmarkResultUi = BenchmarkResultUi(
