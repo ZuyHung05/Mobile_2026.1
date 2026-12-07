@@ -19,6 +19,9 @@ import org.junit.Before
 import org.junit.Test
 import vn.tv1.restoration.RestorationEngine
 import vn.tv3.instructir.TestBitmaps
+import vn.tv3.instructir.benchmark.BenchmarkScenario.CPU_ONLY
+import vn.tv3.instructir.benchmark.BenchmarkScenario.FULL_GPU
+import vn.tv3.instructir.benchmark.BenchmarkScenario.HYBRID
 import vn.tv3.instructir.restoration.TestImage
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -26,6 +29,7 @@ class BenchmarkViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
     private val emulator = DeviceInfo(model = "sdk_gphone64_x86_64", isEmulator = true)
+    private val realDevice = DeviceInfo(model = "SM-S918B", isEmulator = false)
     private val denoisingImage = TestImage(
         assetPath = "test_images/denoising.png",
         fileName = "denoising.png",
@@ -45,10 +49,12 @@ class BenchmarkViewModelTest {
         private val result: Result<BenchmarkOutcome>? = null,
         private val suspendForever: Boolean = false,
         private val progressToEmit: BenchmarkProgress? = null,
+        private val resultFor: ((BenchmarkConfig) -> Result<BenchmarkOutcome>)? = null,
     ) : BenchmarkExecutor {
         var calls = 0
         var lastConfig: BenchmarkConfig? = null
         var lastBitmap: Bitmap? = null
+        val configs = mutableListOf<BenchmarkConfig>()
 
         override suspend fun run(
             config: BenchmarkConfig,
@@ -58,9 +64,12 @@ class BenchmarkViewModelTest {
             calls += 1
             lastConfig = config
             lastBitmap = bitmap
+            configs += config
             progressToEmit?.let(onProgress)
             if (suspendForever) awaitCancellation()
-            return result ?: Result.failure(IllegalStateException("no result configured"))
+            return resultFor?.invoke(config)
+                ?: result
+                ?: Result.failure(IllegalStateException("no result configured"))
         }
     }
 
@@ -91,7 +100,11 @@ class BenchmarkViewModelTest {
     private fun viewModel(
         executor: BenchmarkExecutor,
         loader: BenchmarkImageLoader = BenchmarkImageLoader { TestBitmaps.fake() },
-    ) = BenchmarkViewModel(executor, loader, emulator)
+        deviceInfo: DeviceInfo = emulator,
+    ) = BenchmarkViewModel(executor, loader, deviceInfo)
+
+    private fun BenchmarkUiState.scenario(scenario: BenchmarkScenario): ScenarioUiState =
+        scenarioState(scenario)
 
     @Before
     fun setUp() {
@@ -104,11 +117,36 @@ class BenchmarkViewModelTest {
     }
 
     @Test
+    fun initialState_hasThreeScenarios_andOnlyHybridIsPendingWithoutNumbers() {
+        val state = BenchmarkUiState()
+
+        assertEquals(3, state.scenarioStates.size)
+        assertEquals(
+            listOf(
+                BenchmarkScenario.FULL_GPU,
+                BenchmarkScenario.HYBRID,
+                BenchmarkScenario.CPU_ONLY,
+            ),
+            BenchmarkScenario.displayOrder,
+        )
+        assertEquals(ScenarioStatus.IDLE, state.scenario(FULL_GPU).status)
+        assertNull(state.scenario(FULL_GPU).result)
+        assertEquals(ScenarioStatus.IDLE, state.scenario(CPU_ONLY).status)
+        assertNull(state.scenario(CPU_ONLY).result)
+
+        val hybrid = state.scenario(HYBRID)
+        assertEquals(ScenarioStatus.PENDING, hybrid.status)
+        assertEquals(HYBRID_PENDING_REASON, hybrid.pendingReason)
+        assertNull(hybrid.result)
+        assertFalse(state.canRunScenario(HYBRID))
+    }
+
+    @Test
     fun runWithoutImage_showsErrorWithoutCallingExecutor() = runTest(dispatcher) {
         val executor = FakeExecutor()
         val model = viewModel(executor)
 
-        model.runBenchmark()
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
         advanceUntilIdle()
 
         val state = model.uiState.value
@@ -143,27 +181,34 @@ class BenchmarkViewModelTest {
     }
 
     @Test
-    fun success_updatesResultWithRealFieldsAndEmulatorLabel() = runTest(dispatcher) {
+    fun cpuOnly_success_showsRealAverageWithEmulatorCpuLabel() = runTest(dispatcher) {
         val executor = FakeExecutor(result = Result.success(outcome()))
         val model = viewModel(executor)
         model.onTestImagesLoaded(listOf(denoisingImage))
 
-        model.runBenchmark()
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
         advanceUntilIdle()
 
         val state = model.uiState.value
         assertFalse(state.isRunning)
         assertNull(state.errorMessage)
-        val result = state.result!!
+        val cpu = state.scenario(CPU_ONLY)
+        assertEquals(ScenarioStatus.SUCCESS, cpu.status)
+        val result = cpu.result!!
         assertEquals("623.4", result.averageLabel)
         assertEquals(50, result.measuredRuns)
         assertEquals(5, result.warmupRuns)
         assertEquals("sdk_gphone64_x86_64", result.deviceModel)
         assertEquals("Emulator CPU", result.deviceLabel)
         assertEquals(RestorationEngine.Backend.CPU, result.actualBackend)
+        assertNull(result.fallbackReason)
+        assertEquals(600L, result.minMs)
+        assertEquals(700L, result.maxMs)
+        assertEquals("620.0", result.medianLabel)
+        assertEquals(850L, result.engineInitMs)
         assertFalse(result.isMultiPatch)
         assertTrue(result.latencyLabel.contains("end-to-end latency"))
-        assertTrue(state.infoMessage!!.contains("Benchmark hoàn tất"))
+        assertTrue(state.infoMessage!!.contains("Benchmark CPU-only hoàn tất"))
 
         // Cấu hình chuyền xuống executor phải khớp lựa chọn trên UI.
         assertEquals(RestorationEngine.Task.DENOISING, executor.lastConfig?.task)
@@ -171,34 +216,16 @@ class BenchmarkViewModelTest {
         assertEquals(240, executor.lastConfig?.imageWidth)
         assertEquals(240, executor.lastConfig?.imageHeight)
         assertNotNull(executor.lastBitmap)
+
+        // Hai kịch bản còn lại không bị ảnh hưởng.
+        assertEquals(ScenarioStatus.IDLE, state.scenario(FULL_GPU).status)
+        assertNull(state.scenario(FULL_GPU).result)
+        assertEquals(ScenarioStatus.PENDING, state.scenario(HYBRID).status)
+        assertNull(state.scenario(HYBRID).result)
     }
 
     @Test
-    fun autoFallback_isDisplayedAsCpuWithReason_notGpu() = runTest(dispatcher) {
-        val executor = FakeExecutor(
-            result = Result.success(
-                outcome(
-                    backend = RestorationEngine.Backend.CPU,
-                    fallbackReason = "GPU initialization failed: unsupported",
-                ),
-            ),
-        )
-        val model = viewModel(executor)
-        model.onTestImagesLoaded(listOf(denoisingImage))
-        model.selectBackend(RestorationEngine.Backend.AUTO)
-
-        model.runBenchmark()
-        advanceUntilIdle()
-
-        val result = model.uiState.value.result!!
-        assertEquals(RestorationEngine.Backend.CPU, result.actualBackend)
-        assertEquals("Emulator CPU", result.deviceLabel)
-        assertEquals("GPU initialization failed: unsupported", result.fallbackReason)
-        assertFalse(result.deviceLabel.contains("GPU"))
-    }
-
-    @Test
-    fun gpuInitFailure_isShownAsClearErrorWithoutResult() = runTest(dispatcher) {
+    fun fullGpu_initFailure_showsClearError_andPendingCardWithoutNumbers() = runTest(dispatcher) {
         val executor = FakeExecutor(
             result = Result.failure(
                 IllegalStateException(
@@ -209,38 +236,116 @@ class BenchmarkViewModelTest {
         )
         val model = viewModel(executor)
         model.onTestImagesLoaded(listOf(denoisingImage))
-        model.selectBackend(RestorationEngine.Backend.GPU)
 
-        model.runBenchmark()
+        model.runBenchmark(BenchmarkScenario.FULL_GPU)
         advanceUntilIdle()
 
         val state = model.uiState.value
         assertFalse(state.isRunning)
-        assertNull(state.result)
-        assertNull(state.infoMessage)
-        assertNotNull(state.errorMessage)
-        assertTrue(state.errorMessage!!.startsWith("Không chạy được benchmark: Engine lỗi:"))
-        assertTrue(state.errorMessage!!.contains("GPU delegate reports device unsupported"))
+        assertNull(state.errorMessage)
+        val gpu = state.scenario(FULL_GPU)
+        assertEquals(ScenarioStatus.PENDING, gpu.status)
+        assertNull("GPU fail tuyệt đối không được điền số", gpu.result)
+
+        val error = gpu.errorMessage!!
+        assertTrue(error.startsWith("Không chạy được benchmark Full GPU: Engine lỗi:"))
+        assertTrue(error.contains("GPU delegate reports device unsupported"))
+
+        val reason = gpu.pendingReason!!
+        assertTrue(reason.contains("GPU không khởi tạo được"))
+        assertTrue(reason.contains("GPU delegate reports device unsupported"))
+
+        // Đúng backend GPU được yêu cầu, không âm thầm fallback CPU.
+        assertEquals(RestorationEngine.Backend.GPU, executor.lastConfig?.backend)
+        // Card CPU-only vẫn chưa chạy và không có số.
+        assertEquals(ScenarioStatus.IDLE, state.scenario(CPU_ONLY).status)
+        assertNull(state.scenario(CPU_ONLY).result)
+        // Có thể bấm chạy lại sau khi fail (không kẹt trạng thái).
+        assertTrue(state.canRunScenario(FULL_GPU))
     }
 
     @Test
-    fun imageLoadFailure_isShownAsErrorWithoutCallingExecutor() = runTest(dispatcher) {
+    fun fullGpu_successOnRealDevice_showsRealGpuResult() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(outcome(backend = RestorationEngine.Backend.GPU)),
+        )
+        val model = viewModel(executor, deviceInfo = realDevice)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.FULL_GPU)
+        advanceUntilIdle()
+
+        val gpu = model.uiState.value.scenario(FULL_GPU)
+        assertEquals(ScenarioStatus.SUCCESS, gpu.status)
+        val result = gpu.result!!
+        assertEquals(RestorationEngine.Backend.GPU, result.actualBackend)
+        assertEquals("GPU (máy thật)", result.deviceLabel)
+        assertNull(result.fallbackReason)
+        assertEquals(RestorationEngine.Backend.GPU, executor.lastConfig?.backend)
+    }
+
+    @Test
+    fun gpuScenario_reportingCpuFallback_isNeverLabelledGpu() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                outcome(
+                    backend = RestorationEngine.Backend.CPU,
+                    fallbackReason = "GPU initialization failed: unsupported",
+                ),
+            ),
+        )
+        val model = viewModel(executor)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.FULL_GPU)
+        advanceUntilIdle()
+
+        val result = model.uiState.value.scenario(FULL_GPU).result!!
+        assertEquals(RestorationEngine.Backend.CPU, result.actualBackend)
+        assertEquals("Emulator CPU", result.deviceLabel)
+        assertEquals("GPU initialization failed: unsupported", result.fallbackReason)
+        assertFalse(result.deviceLabel.contains("GPU"))
+    }
+
+    @Test
+    fun hybrid_isAlwaysPendingWithTv1Note_andNeverCallsExecutor() = runTest(dispatcher) {
+        val executor = FakeExecutor()
+        val model = viewModel(executor)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+        assertFalse(model.uiState.value.canRunScenario(HYBRID))
+
+        model.runBenchmark(BenchmarkScenario.HYBRID)
+        advanceUntilIdle()
+
+        val hybrid = model.uiState.value.scenario(HYBRID)
+        assertEquals(ScenarioStatus.PENDING, hybrid.status)
+        assertEquals(HYBRID_PENDING_REASON, hybrid.pendingReason)
+        assertTrue(hybrid.pendingReason!!.contains("Cần TV1 bổ sung API phân vùng op GPU/CPU"))
+        assertNull(hybrid.result)
+        assertNull(hybrid.errorMessage)
+        assertEquals("Hybrid không có API engine thì không được gọi executor", 0, executor.calls)
+    }
+
+    @Test
+    fun imageLoadFailure_isShownAsScenarioErrorWithoutCallingExecutor() = runTest(dispatcher) {
         val executor = FakeExecutor()
         val model = viewModel(executor, loader = BenchmarkImageLoader { null })
         model.onTestImagesLoaded(listOf(denoisingImage))
 
-        model.runBenchmark()
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
         advanceUntilIdle()
 
         val state = model.uiState.value
         assertFalse(state.isRunning)
-        assertNull(state.result)
-        assertTrue(state.errorMessage!!.contains("Không đọc được ảnh test"))
+        val cpu = state.scenario(CPU_ONLY)
+        assertEquals(ScenarioStatus.ERROR, cpu.status)
+        assertNull(cpu.result)
+        assertTrue(cpu.errorMessage!!.contains("Không đọc được ảnh test"))
         assertEquals(0, executor.calls)
     }
 
     @Test
-    fun progress_isShownFromExecutorCallback() = runTest(dispatcher) {
+    fun progress_isShownForTheRunningScenarioOnly() = runTest(dispatcher) {
         val executor = FakeExecutor(
             suspendForever = true,
             progressToEmit = BenchmarkProgress(BenchmarkPhase.WARMING_UP, 3, 5),
@@ -248,23 +353,28 @@ class BenchmarkViewModelTest {
         val model = viewModel(executor)
         model.onTestImagesLoaded(listOf(denoisingImage))
 
-        model.runBenchmark()
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
         advanceUntilIdle()
 
-        assertTrue(model.uiState.value.isRunning)
-        assertEquals("Warm-up 3/5", model.uiState.value.progressLabel)
+        val state = model.uiState.value
+        assertTrue(state.isRunning)
+        assertEquals(BenchmarkScenario.CPU_ONLY, state.runningScenario)
+        assertEquals(ScenarioStatus.RUNNING, state.scenario(CPU_ONLY).status)
+        assertEquals("Warm-up 3/5", state.progressLabel)
+        // Không thể chạy kịch bản khác khi một kịch bản đang chạy.
+        assertFalse(state.canRunScenario(FULL_GPU))
 
         model.cancel()
         advanceUntilIdle()
     }
 
     @Test
-    fun cancel_stopsRunAndReportsCancelled() = runTest(dispatcher) {
+    fun cancel_stopsRunAndReportsCancelledWithoutResult() = runTest(dispatcher) {
         val executor = FakeExecutor(suspendForever = true)
         val model = viewModel(executor)
         model.onTestImagesLoaded(listOf(denoisingImage))
 
-        model.runBenchmark()
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
         advanceUntilIdle()
         assertTrue(model.uiState.value.isRunning)
 
@@ -274,9 +384,10 @@ class BenchmarkViewModelTest {
         val state = model.uiState.value
         assertFalse(state.isRunning)
         assertFalse(state.cancelRequested)
-        assertNull(state.result)
+        assertNull(state.scenario(CPU_ONLY).result)
+        assertEquals(ScenarioStatus.IDLE, state.scenario(CPU_ONLY).status)
         assertNotNull(state.infoMessage)
-        assertTrue(state.infoMessage!!.contains("Đã hủy benchmark"))
+        assertTrue(state.infoMessage!!.contains("Đã hủy benchmark CPU-only"))
     }
 
     @Test
@@ -285,16 +396,14 @@ class BenchmarkViewModelTest {
         val model = viewModel(executor)
         model.onTestImagesLoaded(listOf(denoisingImage, deblurringImage))
 
-        model.runBenchmark()
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
         advanceUntilIdle()
 
         model.selectTask(RestorationEngine.Task.LOW_LIGHT)
-        model.selectBackend(RestorationEngine.Backend.GPU)
         model.selectImage(deblurringImage)
 
         val state = model.uiState.value
         assertEquals(RestorationEngine.Task.DENOISING, state.task)
-        assertEquals(RestorationEngine.Backend.CPU, state.backend)
         assertEquals("denoising.png", state.selectedImage?.fileName)
 
         model.cancel()
@@ -304,18 +413,16 @@ class BenchmarkViewModelTest {
     @Test
     fun multiPatchResult_isLabelledEndToEnd() = runTest(dispatcher) {
         val executor = FakeExecutor(
-            result = Result.success(
-                outcome(width = 1280, height = 720),
-            ),
+            result = Result.success(outcome(width = 1280, height = 720)),
         )
         val model = viewModel(executor)
         model.onTestImagesLoaded(listOf(denoisingImage, deblurringImage))
         model.selectImage(deblurringImage)
 
-        model.runBenchmark()
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
         advanceUntilIdle()
 
-        val result = model.uiState.value.result!!
+        val result = model.uiState.value.scenario(CPU_ONLY).result!!
         assertTrue(result.isMultiPatch)
         assertTrue(result.latencyLabel.contains("end-to-end latency"))
         assertTrue(result.latencyLabel.contains("nhiều patch"))
@@ -324,31 +431,90 @@ class BenchmarkViewModelTest {
     }
 
     @Test
-    fun changingConfig_clearsStaleResult() = runTest(dispatcher) {
+    fun changingConfig_clearsRunnableResults_butKeepsHybridPending() = runTest(dispatcher) {
         val executor = FakeExecutor(result = Result.success(outcome()))
         val model = viewModel(executor)
         model.onTestImagesLoaded(listOf(denoisingImage, deblurringImage))
-        model.runBenchmark()
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
         advanceUntilIdle()
-        assertNotNull(model.uiState.value.result)
-
-        model.selectBackend(RestorationEngine.Backend.AUTO)
-        assertNull(model.uiState.value.result)
-
-        model.runBenchmark()
-        advanceUntilIdle()
-        assertNotNull(model.uiState.value.result)
+        assertNotNull(model.uiState.value.scenario(CPU_ONLY).result)
 
         model.selectTask(RestorationEngine.Task.DEBLURRING)
-        assertNull(model.uiState.value.result)
+        assertNull(model.uiState.value.scenario(CPU_ONLY).result)
+        assertEquals(ScenarioStatus.IDLE, model.uiState.value.scenario(CPU_ONLY).status)
+        assertEquals(ScenarioStatus.PENDING, model.uiState.value.scenario(HYBRID).status)
+
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
+        advanceUntilIdle()
+        assertNotNull(model.uiState.value.scenario(CPU_ONLY).result)
+
+        model.selectImage(deblurringImage)
+        assertNull(model.uiState.value.scenario(CPU_ONLY).result)
+        assertEquals(ScenarioStatus.IDLE, model.uiState.value.scenario(CPU_ONLY).status)
+    }
+
+    @Test
+    fun onlyOneScenarioRunsAtATime_secondRunIsIgnored() = runTest(dispatcher) {
+        val executor = FakeExecutor(suspendForever = true)
+        val model = viewModel(executor)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
+        advanceUntilIdle()
+        model.runBenchmark(BenchmarkScenario.FULL_GPU)
+        advanceUntilIdle()
+
+        assertEquals(1, executor.calls)
+        assertEquals(BenchmarkScenario.CPU_ONLY, model.uiState.value.runningScenario)
+
+        model.cancel()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun scenarioResults_areIndependent() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            resultFor = { config ->
+                if (config.backend == RestorationEngine.Backend.CPU) {
+                    Result.success(outcome(backend = RestorationEngine.Backend.CPU))
+                } else {
+                    Result.failure(IllegalStateException("GPU initialization failed"))
+                }
+            },
+        )
+        val model = viewModel(executor)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
+        advanceUntilIdle()
+        assertEquals(ScenarioStatus.SUCCESS, model.uiState.value.scenario(CPU_ONLY).status)
+
+        model.runBenchmark(BenchmarkScenario.FULL_GPU)
+        advanceUntilIdle()
+
+        val state = model.uiState.value
+        // Chạy GPU fail không được xóa kết quả CPU đã đo thật.
+        assertEquals(ScenarioStatus.SUCCESS, state.scenario(CPU_ONLY).status)
+        assertEquals("623.4", state.scenario(CPU_ONLY).result!!.averageLabel)
+        assertEquals(ScenarioStatus.PENDING, state.scenario(FULL_GPU).status)
+        assertNull(state.scenario(FULL_GPU).result)
+        assertEquals(2, executor.calls)
+        assertEquals(
+            listOf(
+                RestorationEngine.Backend.CPU,
+                RestorationEngine.Backend.GPU,
+            ),
+            executor.configs.map { it.backend },
+        )
     }
 
     @Test
     fun idleState_hasNoFakeBenchmarkNumbers() {
         val state = BenchmarkUiState()
-        assertNull(state.result)
         assertNull(state.progressLabel)
         assertNull(state.errorMessage)
         assertNull(state.infoMessage)
+        assertTrue(state.scenarioStates.values.none { it.result != null })
+        assertTrue(state.scenarioStates.values.all { it.errorMessage == null })
     }
 }
