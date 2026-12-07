@@ -152,26 +152,47 @@ app không crash.
 
 ### 4.2. Benchmark
 
-1. Chọn **task**, **backend** và **ảnh test** (kèm kích thước) trong thẻ "Cấu hình đo".
-2. Bấm **Chạy benchmark (5 warm-up + 50 đo)**.
-3. Quy trình đo đúng yêu cầu đồ án:
+Màn hình Benchmark đo **3 kịch bản độc lập** theo yêu cầu mới của thầy:
+
+| Kịch bản | Backend app dùng | Trạng thái trên emulator | Trạng thái trên máy thật |
+|---|---|---|---|
+| **Full GPU** | `GPU` | **PENDING** — `GPU delegate reports device unsupported` | Cần TV1 xác nhận `fullGpu` |
+| **Hybrid** | `HYBRID` (đề xuất TV1) | **PENDING** — chưa có API phân vùng op GPU/CPU | **PENDING** — cần API phân vùng TV1 |
+| **CPU-only** | `CPU` | Chạy thật, nhãn **"Emulator CPU"** | Chạy thật |
+
+1. Chọn thẻ kịch bản và bấm **Chạy benchmark (5 warm-up + 50 đo)** trên thẻ đó. Mỗi kịch bản chạy
+   độc lập, có vùng kết quả riêng và hiển thị trung bình **ngay trên app** khi chạy xong.
+2. Quy trình đo giống nhau cho cả 3 kịch bản:
    - Engine được tạo **một lần** trước khi đo; thời gian khởi tạo engine (`engineInitMs`) đo riêng
      và **không** cộng vào latency.
    - **Warm-up 5 lần**, sau đó **đo 50 lần**.
    - Mỗi lượt đo là **end-to-end latency** ở mức app (tiền xử lý + chia/ghép patch + inference +
      hậu xử lý), đo bằng `System.nanoTime` quanh `engine.restore`.
-4. Kết quả hiển thị: trung bình (ms), số lượt đo (+ warm-up), thiết bị, nhãn thiết bị/backend,
-   **backend thực tế**, fallback, ảnh đo, thời gian init, min/trung vị/max và tổng thời gian cả lần chạy.
-5. Trên emulator, nhãn thiết bị/backend ghi rõ **"Emulator CPU"** để không nhầm với số liệu máy thật.
-   Ảnh có cạnh > 256 px được ghi chú là "nhiều patch" (end-to-end latency).
-6. Hủy chỉ có hiệu lực **sau lượt restore đang chạy** (engine không ngắt được giữa chừng); với ảnh
+3. Kết quả mỗi kịch bản hiển thị: trung bình (ms), số lượt đo (+ warm-up), thiết bị, nhãn
+   thiết bị/backend, **backend thực tế**, fallback, ảnh đo, thời gian init, min/trung vị/max và tổng
+   thời gian cả lần chạy.
+4. **CPU-only** chạy thật trên emulator; nhãn thiết bị/backend ghi rõ **"Emulator CPU"** để không nhầm
+   với số liệu máy thật. Ảnh có cạnh > 256 px được ghi chú là "nhiều patch" (end-to-end latency).
+5. **Full GPU** trên emulator hiển thị **PENDING** kèm lý do `GPU delegate reports device unsupported`
+   (engine fail init), không chạy 50 lượt và không hiển thị số. **Hybrid** luôn **PENDING** kèm lý do
+   cần TV1 bổ sung API phân vùng op GPU/CPU — không riêng emulator, vì engine hiện chưa có
+   `Backend.HYBRID` và app không thể chủ động yêu cầu chạy lai.
+6. Trên máy thật, hai kịch bản GPU chỉ được ghi số khi TV1 cung cấp thông tin phân vùng graph:
+   - **Full GPU** cần xác nhận toàn bộ op chạy GPU delegate (`fullGpu = true` / `gpuPercentage = 100`).
+   - **Hybrid** cần xác nhận một phần op rơi về CPU (`0 < gpuPercentage < 100`) — API hiện tại
+     `Backend {CPU, GPU, AUTO}` của TV1 **không** phân biệt được Full GPU và Hybrid.
+   - Đề xuất API gửi TV1: [`docs/TV1_API_PROPOSAL.md`](../../docs/TV1_API_PROPOSAL.md). Khi chưa có
+     API này, app để Full GPU/Hybrid là PENDING, **không** dán nhãn và **không** điền số giả.
+7. Hủy chỉ có hiệu lực **sau lượt restore đang chạy** (engine không ngắt được giữa chừng); với ảnh
    lớn như 1280×720, mỗi lượt có thể mất từ ~15 s (host nhanh) đến ~40–60 s (host chậm), nên phải
    chờ tối đa khoảng một lượt.
-7. Thẻ **PENDING** luôn hiển thị cho các cấu hình chưa xác minh: GPU máy thật, Hybrid/AUTO-GPU
-   máy thật, benchmark máy thật (CPU/GPU/Hybrid), kèm ghi chú GPU trên emulator không khả dụng
-   (engine fail init, app báo lỗi và không ghi số).
+8. Thẻ **PENDING** luôn hiển thị cho các cấu hình chưa xác minh: Full GPU trên emulator (và trên máy
+   thật khi chưa có xác nhận phân vùng TV1), Hybrid trên mọi thiết bị cho đến khi có API phân vùng,
+   và benchmark máy thật nói chung. AUTO fallback (nếu có) không được tính là GPU.
 
-**Số liệu tham khảo đã đo thật trên emulator** (chỉ để kiểm chức năng, **không dùng cho báo cáo**):
+**Số liệu tham khảo lịch sử** — đo thật trên emulator ở phiên bản màn hình benchmark một cấu hình
+trước đây (A4/A5), chỉ để kiểm chức năng, **không dùng cho báo cáo** và không phải số liệu chính thức
+của màn hình 3 kịch bản:
 
 | Cấu hình | Trung bình | Số lượt | Init | Min / trung vị / max | Ghi chú |
 |---|---|---|---|---|---|
