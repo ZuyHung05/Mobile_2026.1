@@ -86,7 +86,7 @@ public final class EngineDeviceTest {
         verify(RestorationEngine.Backend.GPU, true);
     }
 
-    @Test public void gpuResultNeverClaimsUnverifiedPartition() throws Exception {
+    @Test public void gpuResultReportsVerifiedPartitionWhenProbeSucceeds() throws Exception {
         try (CompatibilityList list = new CompatibilityList()) {
             assumeTrue("GPU delegate unsupported on device", list.isDelegateSupportedOnThisDevice());
         }
@@ -97,11 +97,7 @@ public final class EngineDeviceTest {
             RestorationEngine.Result result = engine.restore(input, RestorationEngine.Task.DENOISING);
             assertEquals(RestorationEngine.Backend.GPU, result.backend);
             assertNull(result.fallbackReason);
-            assertFalse(result.partitionKnown);
-            assertFalse(result.fullGpu);
-            assertEquals(-1, result.gpuOpCount);
-            assertEquals(-1, result.totalOpCount);
-            assertEquals(-1f, result.gpuPercentage, 0f);
+            assertGpuPartition(result);
             result.bitmap.recycle();
         } finally {
             input.recycle();
@@ -137,11 +133,7 @@ public final class EngineDeviceTest {
                 assertEquals(0f, first.gpuPercentage, 0f);
             } else {
                 assertEquals(RestorationEngine.Backend.GPU, first.backend);
-                assertFalse("LiteRT 1.4.2 Java API exposes no partition counters", first.partitionKnown);
-                assertFalse(first.fullGpu);
-                assertEquals(-1, first.gpuOpCount);
-                assertEquals(-1, first.totalOpCount);
-                assertEquals(-1f, first.gpuPercentage, 0f);
+                assertGpuPartition(first);
             }
             Log.i("TV1RestorationTest", "AUTO backend=" + first.backend + " reason=" + first.fallbackReason +
                     " native_heap_before=" + nativeBefore + " native_heap_after=" + Debug.getNativeHeapAllocatedSize());
@@ -206,6 +198,26 @@ public final class EngineDeviceTest {
                 assertTrue(task + " PSNR=" + psnr, psnr >= (backend == RestorationEngine.Backend.CPU ? 60 : 55));
                 assertTrue(task + " SSIM=" + ssim, ssim >= (backend == RestorationEngine.Backend.CPU ? .999 : .995));
             }
+        }
+    }
+
+    /**
+     * A GPU run either carries verified probe counts or stays fully UNKNOWN. A partial/invented
+     * partition is never acceptable.
+     */
+    private static void assertGpuPartition(RestorationEngine.Result result) {
+        if (result.partitionKnown) {
+            assertTrue(result.gpuOpCount >= 0);
+            assertEquals(1387, result.totalOpCount);
+            assertTrue(result.gpuOpCount <= result.totalOpCount);
+            assertEquals(result.gpuOpCount == result.totalOpCount, result.fullGpu);
+            assertEquals(100f * result.gpuOpCount / result.totalOpCount,
+                    result.gpuPercentage, 1e-4f);
+        } else {
+            assertFalse(result.fullGpu);
+            assertEquals(-1, result.gpuOpCount);
+            assertEquals(-1, result.totalOpCount);
+            assertEquals(-1f, result.gpuPercentage, 0f);
         }
     }
 

@@ -35,10 +35,60 @@ public final class ResultPartitionTest {
         RestorationEngine.Result result = RestorationEngine.Result.gpu(null);
         assertEquals(RestorationEngine.Backend.GPU, result.backend);
         assertNull(result.fallbackReason);
-        assertFalse("LiteRT 1.4.2 Java API exposes no partition counters", result.partitionKnown);
+        assertFalse("No probe result means the partition must stay unknown", result.partitionKnown);
         assertFalse(result.fullGpu);
         assertEquals(-1, result.gpuOpCount);
         assertEquals(-1, result.totalOpCount);
         assertEquals(-1f, result.gpuPercentage, 0f);
+    }
+
+    @Test public void gpuRunWithUnknownProbeStaysUnknown() {
+        RestorationEngine.Result result = RestorationEngine.Result.gpu(null,
+                GpuPartitionProbe.PartitionInfo.unknown("UNKNOWN:interpreter_create_failed"));
+        assertEquals(RestorationEngine.Backend.GPU, result.backend);
+        assertFalse(result.partitionKnown);
+        assertFalse(result.fullGpu);
+        assertEquals(-1, result.gpuOpCount);
+        assertEquals(-1, result.totalOpCount);
+        assertEquals(-1f, result.gpuPercentage, 0f);
+    }
+
+    @Test public void gpuRunWithVerifiedProbeReportsFullGpu() {
+        RestorationEngine.Result result = RestorationEngine.Result.gpu(null,
+                GpuPartitionProbe.PartitionInfo.verified(1387, 1387, "telemetry"));
+        assertEquals(RestorationEngine.Backend.GPU, result.backend);
+        assertNull(result.fallbackReason);
+        assertTrue(result.partitionKnown);
+        assertTrue(result.fullGpu);
+        assertEquals(1387, result.gpuOpCount);
+        assertEquals(1387, result.totalOpCount);
+        assertEquals(100f, result.gpuPercentage, 1e-4f);
+    }
+
+    @Test public void gpuRunWithVerifiedProbeReportsHybrid() {
+        RestorationEngine.Result result = RestorationEngine.Result.gpu(null,
+                GpuPartitionProbe.PartitionInfo.verified(1000, 1387, "telemetry+reporter"));
+        assertEquals(RestorationEngine.Backend.GPU, result.backend);
+        assertNull(result.fallbackReason);
+        assertTrue(result.partitionKnown);
+        assertFalse(result.fullGpu);
+        assertEquals(1000, result.gpuOpCount);
+        assertEquals(1387, result.totalOpCount);
+        assertEquals(100f * 1000 / 1387, result.gpuPercentage, 1e-4f);
+    }
+
+    @Test public void inconsistentProbeCountsStayUnknown() {
+        GpuPartitionProbe.PartitionInfo tooMany =
+                GpuPartitionProbe.PartitionInfo.verified(1388, 1387, "telemetry");
+        assertFalse(tooMany.known);
+        assertEquals(-1, tooMany.gpuOpCount);
+        assertEquals(-1, tooMany.totalOpCount);
+        assertFalse(tooMany.fullGpu);
+        assertEquals("UNKNOWN:inconsistent_counts", tooMany.method);
+
+        GpuPartitionProbe.PartitionInfo noTotal =
+                GpuPartitionProbe.PartitionInfo.verified(0, 0, "telemetry");
+        assertFalse(noTotal.known);
+        assertEquals("UNKNOWN:inconsistent_counts", noTotal.method);
     }
 }
