@@ -159,7 +159,7 @@ private fun ConfigCard(
             )
             Text(
                 text = "Backend cố định theo từng kịch bản: Full GPU → GPU, CPU-only → CPU, " +
-                    "Hybrid → PENDING (LiteRT không cung cấp phân vùng op GPU/CPU).",
+                    "Hybrid → PENDING (không ép được chạy lai; GPU delegate tự quyết phân vùng).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -240,7 +240,7 @@ private fun ScenarioCard(
             )
             Text(
                 text = "Backend yêu cầu: " +
-                    (scenario.requestedBackend?.name ?: "chưa có (engine chưa hỗ trợ)"),
+                    (scenario.requestedBackend?.name ?: "chưa có (engine không có backend Hybrid)"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -256,7 +256,7 @@ private fun ScenarioCard(
                 ) {
                     Text(
                         when {
-                            scenario == BenchmarkScenario.HYBRID -> "Chưa hỗ trợ (PENDING)"
+                            scenario == BenchmarkScenario.HYBRID -> "Không ép được (PENDING)"
                             isRunning -> "Đang chạy…"
                             scenarioState.status == ScenarioStatus.SUCCESS ->
                                 "Chạy lại ${scenario.label}"
@@ -368,15 +368,17 @@ private fun ResultDetails(result: BenchmarkResultUi) {
     if (result.actualBackend == RestorationEngine.Backend.GPU) {
         val notice = when {
             !result.partitionKnown ->
-                "Engine xác nhận GPU delegate khởi tạo thành công, nhưng LiteRT 1.4.2 không " +
-                    "cung cấp thông tin phân vùng graph. Số đo này không khẳng định Full GPU " +
-                    "hay Hybrid; nhãn khẳng định chỉ xuất hiện khi engine trả " +
+                "Engine xác nhận GPU delegate khởi tạo thành công, nhưng probe native không " +
+                    "đo được phân vùng graph trên thiết bị này. Số đo này không khẳng định " +
+                    "Full GPU hay Hybrid; nhãn khẳng định chỉ xuất hiện khi engine trả " +
                     "partitionKnown=true."
             result.fullGpu ->
                 "Engine xác nhận toàn bộ op chạy GPU delegate (partitionKnown=true, " +
                     "fullGpu=true)."
             else ->
-                "Engine xác nhận phân vùng lai: ${result.partitionDetailLabel}."
+                "Engine xác nhận phân vùng lai: ${result.partitionDetailLabel}. Đây là số " +
+                    "Hybrid thật của lần chạy GPU này; thẻ Hybrid không chạy riêng vì không " +
+                    "ép được chạy lai."
         }
         Surface(
             color = MaterialTheme.colorScheme.secondaryContainer,

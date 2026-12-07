@@ -228,7 +228,7 @@ class BenchmarkRunnerTest {
         assertEquals(-1, cpuOutcome.totalOpCount)
         assertEquals(0f, cpuOutcome.gpuPercentage, 0f)
 
-        // Trường hợp tương lai: engine tìm được cơ chế xác minh phân vùng 100% GPU.
+        // Probe native xác minh được phân vùng (máy thật có GPU): G == T → fullGpu.
         val gpuEngine = RecordingEngine(
             backend = RestorationEngine.Backend.GPU,
             partitionKnown = true,
@@ -258,7 +258,7 @@ class BenchmarkRunnerTest {
             TestBitmaps.fake(),
         ) {}.getOrThrow()
 
-        // LiteRT 1.4.2: GPU delegate init OK nhưng không có số op/partition.
+        // Probe native không đo được (VD emulator): không có số op/partition, không được đoán.
         assertFalse(outcome.partitionKnown)
         assertFalse(outcome.fullGpu)
         assertEquals(-1, outcome.gpuOpCount)

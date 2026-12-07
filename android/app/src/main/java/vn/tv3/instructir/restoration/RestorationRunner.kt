@@ -14,8 +14,9 @@ import vn.tv1.restoration.RestorationEngine
  * Các field phân vùng lấy nguyên từ `RestorationEngine.Result`:
  * - CPU (kể cả AUTO fallback): `partitionKnown = true`, `fullGpu = false`,
  *   `gpuOpCount = 0`, `totalOpCount = -1`, `gpuPercentage = 0`.
- * - GPU: `partitionKnown = false`, `fullGpu = false`, các số = `-1` — LiteRT 1.4.2 Java
- *   không có cơ chế đếm op/partition nên engine không thể xác nhận Full GPU hay Hybrid.
+ * - GPU: probe native của engine đo phân vùng graph — `partitionKnown = true` kèm số op thật
+ *   (`fullGpu = gpuOpCount == totalOpCount`) khi probe chạy được; `partitionKnown = false`,
+ *   các số = `-1` khi probe không đo được (VD emulator, thiếu native lib).
  * - Giá trị mặc định (`false`/`-1`) mang nghĩa "chưa xác định", không khẳng định gì.
  */
 data class RestorationOutcome(
@@ -28,7 +29,7 @@ data class RestorationOutcome(
     val elapsedMs: Long,
     /** Engine xác nhận thông tin phân vùng op GPU/CPU cho lần chạy này. */
     val partitionKnown: Boolean = false,
-    /** Chỉ true khi engine xác minh toàn bộ op chạy GPU delegate (hiện luôn false). */
+    /** Chỉ true khi probe native xác minh toàn bộ op chạy GPU delegate (`gpuOpCount == totalOpCount`). */
     val fullGpu: Boolean = false,
     /** Số op delegated cho GPU; 0 với CPU, -1 khi chưa xác định. */
     val gpuOpCount: Int = -1,

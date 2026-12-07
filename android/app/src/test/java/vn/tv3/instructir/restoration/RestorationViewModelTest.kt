@@ -158,7 +158,7 @@ class RestorationViewModelTest {
         val state = viewModel.uiState.value
         assertEquals(RestorationEngine.Backend.GPU, state.actualBackend)
         assertEquals(
-            "Chưa xác định — LiteRT 1.4.2 không cung cấp số op GPU/CPU",
+            "Chưa xác định — probe native không đo được số op GPU/CPU",
             state.partitionSummary,
         )
     }

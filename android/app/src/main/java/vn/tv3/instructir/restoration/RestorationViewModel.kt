@@ -59,18 +59,20 @@ data class RestorationUiState(
         }
 
     /**
-     * Nhãn phân vùng GPU/CPU từ `RestorationEngine.Result`; null khi chưa có kết quả.
+     * Nhãn phân vùng GPU/CPU lấy từ `RestorationEngine.Result` (probe native đo phân vùng graph);
+     * null khi chưa có kết quả.
      *
-     * Quy tắc cứng: chỉ gọi "Full GPU" khi `backend == GPU && partitionKnown && fullGpu`;
-     * chỉ gọi "Hybrid" khi `backend == GPU && partitionKnown && !fullGpu`; CPU (kể cả AUTO
-     * fallback) luôn là "CPU" dù `partitionKnown = true, fullGpu = false`.
+     * Quy tắc cứng: chỉ gọi "Full GPU" khi `backend == GPU && partitionKnown && fullGpu` (G == T);
+     * chỉ gọi "Hybrid" khi `backend == GPU && partitionKnown && !fullGpu` (0 < G < T); CPU (kể cả
+     * AUTO fallback) luôn là "CPU" dù `partitionKnown = true, fullGpu = false`. Khi probe native
+     * không đo được (`partitionKnown != true`) và backend là GPU, hiển thị "Chưa xác định".
      */
     val partitionSummary: String?
         get() {
             val backend = actualBackend ?: return null
             if (partitionKnown != true) {
                 return if (backend == RestorationEngine.Backend.GPU) {
-                    "Chưa xác định — LiteRT 1.4.2 không cung cấp số op GPU/CPU"
+                    "Chưa xác định — probe native không đo được số op GPU/CPU"
                 } else {
                     "Chưa xác định"
                 }

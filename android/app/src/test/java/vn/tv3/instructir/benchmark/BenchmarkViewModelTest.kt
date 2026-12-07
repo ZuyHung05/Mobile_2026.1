@@ -297,13 +297,14 @@ class BenchmarkViewModelTest {
         assertNull(result.fallbackReason)
         assertEquals(RestorationEngine.Backend.GPU, executor.lastConfig?.backend)
 
-        // LiteRT 1.4.2 trả partitionKnown=false: không được khẳng định Full GPU/Hybrid.
+        // Probe native không đo được (VD emulator thiếu GPU/native lib): không được khẳng định
+        // Full GPU/Hybrid, chỉ hiển thị "phân vùng chưa xác định".
         assertFalse(result.partitionKnown)
         assertFalse(result.fullGpu)
         assertEquals("GPU — phân vùng chưa xác định", result.partitionLabel)
         assertNotEquals("Full GPU", result.partitionLabel)
         assertNotEquals("Hybrid", result.partitionLabel)
-        assertTrue(result.partitionDetailLabel.contains("LiteRT 1.4.2 không cung cấp số op GPU/CPU"))
+        assertTrue(result.partitionDetailLabel.contains("probe native không đo được số op GPU/CPU"))
     }
 
     @Test
@@ -443,7 +444,7 @@ class BenchmarkViewModelTest {
     }
 
     @Test
-    fun hybrid_isAlwaysPendingWithTv1Note_andNeverCallsExecutor() = runTest(dispatcher) {
+    fun hybrid_isAlwaysPendingWithHonestReason_andNeverCallsExecutor() = runTest(dispatcher) {
         val executor = FakeExecutor()
         val model = viewModel(executor)
         model.onTestImagesLoaded(listOf(denoisingImage))
@@ -455,11 +456,11 @@ class BenchmarkViewModelTest {
         val hybrid = model.uiState.value.scenario(HYBRID)
         assertEquals(ScenarioStatus.PENDING, hybrid.status)
         assertEquals(HYBRID_PENDING_REASON, hybrid.pendingReason)
-        assertTrue(hybrid.pendingReason!!.contains("LiteRT 1.4.2 không cung cấp phân vùng op GPU/CPU"))
-        assertTrue(hybrid.pendingReason!!.contains("cần TV1 tìm cơ chế native"))
+        assertTrue(hybrid.pendingReason!!.contains("Không ép được chạy lai"))
+        assertTrue(hybrid.pendingReason!!.contains("xem kết quả thẻ Full GPU"))
         assertNull(hybrid.result)
         assertNull(hybrid.errorMessage)
-        assertEquals("Hybrid không có API engine thì không được gọi executor", 0, executor.calls)
+        assertEquals("Hybrid không ép được thì không được gọi executor", 0, executor.calls)
     }
 
     @Test

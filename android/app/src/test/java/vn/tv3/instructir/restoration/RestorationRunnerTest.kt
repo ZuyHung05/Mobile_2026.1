@@ -172,7 +172,7 @@ class RestorationRunnerTest {
         assertEquals(-1, cpuOutcome.totalOpCount)
         assertEquals(0f, cpuOutcome.gpuPercentage, 0f)
 
-        // GPU: LiteRT 1.4.2 không cung cấp số op/partition → không được bịa số.
+        // GPU: probe native không đo được → partitionKnown=false, không được bịa số.
         val gpuEngine = RecordingEngine(
             outputBitmap = TestBitmaps.fake(),
             backend = RestorationEngine.Backend.GPU,

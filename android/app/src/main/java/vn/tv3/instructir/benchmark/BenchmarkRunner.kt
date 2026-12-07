@@ -56,10 +56,11 @@ data class BenchmarkOutcome(
     val fallbackReason: String?,
     /**
      * Thông tin phân vùng lấy từ `RestorationEngine.Result` của lượt chạy đầu tiên.
-     * CPU (kể cả AUTO fallback) → `true`; GPU → `false` (LiteRT không có cơ chế đếm op).
+     * CPU (kể cả AUTO fallback) → `true`; GPU → kết quả probe native (false khi probe không đo
+     * được phân vùng trên thiết bị/lần chạy đó).
      */
     val partitionKnown: Boolean = false,
-    /** Chỉ true khi engine xác minh 100% op chạy GPU delegate (hiện luôn false). */
+    /** Chỉ true khi probe native xác minh 100% op chạy GPU delegate (`gpuOpCount == totalOpCount`). */
     val fullGpu: Boolean = false,
     val gpuOpCount: Int = -1,
     val totalOpCount: Int = -1,

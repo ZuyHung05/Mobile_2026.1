@@ -41,9 +41,12 @@ data class BenchmarkResultUi(
     val deviceLabel: String,
     val actualBackend: RestorationEngine.Backend,
     val fallbackReason: String?,
-    /** Lấy từ `RestorationEngine.Result.partitionKnown` — CPU: true; GPU LiteRT: false. */
+    /**
+     * Lấy từ `RestorationEngine.Result.partitionKnown` — CPU: true; GPU: kết quả probe native
+     * (false khi probe không đo được phân vùng trên thiết bị/lần chạy đó, VD emulator).
+     */
     val partitionKnown: Boolean,
-    /** Chỉ true khi engine xác minh 100% op chạy GPU delegate (hiện luôn false). */
+    /** Chỉ true khi probe native xác minh 100% op chạy GPU delegate (`gpuOpCount == totalOpCount`). */
     val fullGpu: Boolean,
     val gpuOpCount: Int,
     val totalOpCount: Int,
@@ -60,9 +63,9 @@ data class BenchmarkResultUi(
 
     /**
      * Nhãn phân vùng theo quy tắc cứng — không suy diễn từ `backend` một mình:
-     * - `GPU && partitionKnown && fullGpu` → "Full GPU" (đường này chưa xảy ra thật với LiteRT).
-     * - `GPU && partitionKnown && !fullGpu` → "Hybrid".
-     * - `GPU && !partitionKnown` → "GPU — phân vùng chưa xác định" (hành vi hiện tại).
+     * - `GPU && partitionKnown && fullGpu` → "Full GPU" (probe xác minh G == T).
+     * - `GPU && partitionKnown && !fullGpu` → "Hybrid" (probe xác minh 0 < G < T).
+     * - `GPU && !partitionKnown` → "GPU — phân vùng chưa xác định" (probe native không đo được).
      * - CPU (kể cả AUTO fallback, `partitionKnown = true, fullGpu = false`) → "CPU".
      */
     val partitionLabel: String
@@ -75,11 +78,11 @@ data class BenchmarkResultUi(
             else -> "Chưa xác định (backend ${actualBackend.name})"
         }
 
-    /** Chi tiết số op GPU/CPU; nói rõ LiteRT không cung cấp số khi `partitionKnown = false`. */
+    /** Chi tiết số op GPU/CPU; nói rõ khi probe native không đo được phân vùng. */
     val partitionDetailLabel: String
         get() = when {
             !partitionKnown -> if (actualBackend == RestorationEngine.Backend.GPU) {
-                "Chưa xác định — LiteRT 1.4.2 không cung cấp số op GPU/CPU"
+                "Chưa xác định — probe native không đo được số op GPU/CPU"
             } else {
                 "Chưa xác định"
             }
@@ -213,8 +216,9 @@ class BenchmarkViewModel(
     }
 
     /**
-     * Chạy đúng một kịch bản. Hybrid không có API engine nên tuyệt đối không gọi executor:
-     * thẻ Hybrid luôn PENDING kèm ghi chú gửi TV1, không có số giả.
+     * Chạy đúng một kịch bản. Hybrid không có API engine và không thể ép chạy lai nên tuyệt đối
+     * không gọi executor: thẻ Hybrid luôn PENDING kèm lý do trung thực, không có số giả. Số Hybrid
+     * thật chỉ xuất hiện ở thẻ Full GPU khi lần chạy GPU thực tế có phân vùng một phần (0 < G < T).
      */
     fun runBenchmark(scenario: BenchmarkScenario) {
         val snapshot = _uiState.value

@@ -98,9 +98,9 @@ adb shell am start -W -n vn.tv3.instructir/.MainActivity
 ```
 
 - `adb` mặc định nằm ở `~/Android/Sdk/platform-tools/adb` nếu chưa có trong `PATH`.
-- Unit test hiện có **78 test JVM (A6)**, tất cả PASS:
-  - Restoration: `RestorationRunnerTest` (9), `RestorationViewModelTest` (8), `ImagePipelineTest` (4)
-  - Benchmark: `BenchmarkRunnerTest` (12), `BenchmarkViewModelTest` (13), `DeviceInfoTest` (4)
+- Unit test hiện có **93 test JVM**, tất cả PASS (A4.4):
+  - Restoration: `RestorationRunnerTest` (10), `RestorationViewModelTest` (11), `ImagePipelineTest` (4)
+  - Benchmark: `BenchmarkRunnerTest` (14), `BenchmarkViewModelTest` (22), `DeviceInfoTest` (4)
   - YOLO: `MockYoloGeometryTest` (6), `OverlayTransformTest` (7), `YoloRunnerTest` (6),
     `YoloEvaluationViewModelTest` (9)
 - Kiểm tra model không bị nén trong APK (engine map bằng `AssetManager.openFd`, nếu nén sẽ lỗi):
@@ -142,9 +142,12 @@ LiteRT). App chạy độc lập, không cần server hay repo gốc.
    - Dòng **Thời gian (quanh restore)** dạng `N ms`, đo end-to-end quanh lệnh `engine.restore`
      ở mức app.
    - **Backend thực tế** và **Fallback / lý do fallback** (nếu có) hiển thị ngay trên màn hình.
-   - Dòng **Phân vùng GPU/CPU** lấy từ API phân vùng mới của TV1: CPU (kể cả AUTO fallback)
-     hiển thị `CPU (0% op GPU)`; GPU hiển thị `Chưa xác định — LiteRT 1.4.2 không cung cấp số op
-     GPU/CPU`. Nhãn `Full GPU`/`Hybrid` chỉ xuất hiện khi engine trả `partitionKnown = true`.
+   - Dòng **Phân vùng GPU/CPU** lấy từ API phân vùng của TV1: CPU (kể cả AUTO fallback)
+     hiển thị `CPU (0% op GPU)`. Với GPU, engine có **probe native (JNI)** đo phân vùng graph:
+     nếu đo được, UI hiển thị số op thật `G/T` và nhãn `Full GPU` (G == T == 1387) hoặc `Hybrid`
+     (0 < G < T); nếu probe không đo được (VD emulator), UI hiển thị `Chưa xác định — probe native
+     không đo được số op GPU/CPU`. Nhãn `Full GPU`/`Hybrid` chỉ xuất hiện khi engine trả
+     `partitionKnown = true`.
 5. Bấm **Lưu ảnh vào thư viện** để ghi PNG vào MediaStore:
    `Pictures/InstructIR/instructir_{task}_{yyyyMMdd_HHmmss}.png` (API 29+ không cần quyền).
 6. Nút **Hủy** dừng tác vụ; engine luôn được đóng trong `finally`, không leak. Hủy chỉ có hiệu lực
@@ -159,8 +162,8 @@ Màn hình Benchmark đo **3 kịch bản độc lập** theo yêu cầu mới c
 
 | Kịch bản | Backend app dùng | Trạng thái trên emulator | Trạng thái trên máy thật |
 |---|---|---|---|
-| **Full GPU** | `GPU` | **PENDING** — `GPU delegate reports device unsupported` (init fail) | Chạy thật nếu init OK; nhãn **"GPU — phân vùng chưa xác định"** vì LiteRT 1.4.2 không trả phân vùng. Nhãn khẳng định **"Full GPU"** chỉ khi engine trả `partitionKnown=true && fullGpu=true` (tương lai) |
-| **Hybrid** | Chưa có backend (`null`) | **PENDING** — LiteRT 1.4.2 không cung cấp phân vùng op GPU/CPU | **PENDING** — cần TV1 tìm cơ chế native/log để xác định phân vùng |
+| **Full GPU** | `GPU` | **PENDING** — `GPU delegate reports device unsupported` (init fail) | Chạy thật nếu init OK. Probe native đo phân vùng graph: `G == T == 1387` → nhãn **"Full GPU"**, `0 < G < T` → nhãn **"Hybrid"**; probe không đo được → nhãn **"GPU — phân vùng chưa xác định"** |
+| **Hybrid** | Chưa có backend (`null`) | **PENDING** — không ép được chạy lai (delegate tự quyết phân vùng) | **PENDING** — không ép được chạy lai; số Hybrid thật chỉ được ghi nhận ở thẻ Full GPU nếu lần chạy GPU thực tế có `0 < G < T` |
 | **CPU-only** | `CPU` | Chạy thật, nhãn **"Emulator CPU"** | Chạy thật |
 
 API phân vùng của TV1 (`RestorationEngine.Result`) trả `partitionKnown`, `fullGpu`, `gpuOpCount`,
@@ -169,14 +172,17 @@ nhãn theo quy tắc cứng:
 
 | `Result.backend` | `partitionKnown` | `fullGpu` | Nhãn app hiển thị |
 |---|---|---|---|
-| `GPU` | `true` | `true` | `Full GPU` (đường này hiện chưa xảy ra thật với LiteRT 1.4.2) |
-| `GPU` | `true` | `false` | `Hybrid` |
-| `GPU` | `false` | `false` | `GPU — phân vùng chưa xác định` |
+| `GPU` | `true` | `true` | `Full GPU` (probe xác minh G == T == 1387 op) |
+| `GPU` | `true` | `false` | `Hybrid` (probe xác minh 0 < G < T) |
+| `GPU` | `false` | `false` | `GPU — phân vùng chưa xác định` (probe native không đo được) |
 | `CPU` (kể cả AUTO fallback) | `true` | `false` | `CPU` — tuyệt đối không gán Hybrid/Full GPU |
 
-Với LiteRT 1.4.2, mọi kết quả GPU đều có `partitionKnown=false` (engine không đọc được số op
-GPU/CPU qua Java API), nên thực tế nhãn `Full GPU`/`Hybrid` khẳng định **chưa xuất hiện**; chỉ
-hiển thị "phân vùng chưa xác định".
+Engine chạy **probe native (JNI)** một lần cho mỗi cặp model/options (có cache) trước khi tạo
+delegate: probe đọc telemetry `GpuDelegate::DelegatePrepare` để lấy chính xác số op delegate nhận
+(G) và đối chiếu với error reporter (`G + op CPU = T`, T = 1387 op của flatbuffer); mọi lỗi/lệch
+số đều trả UNKNOWN thay vì đoán. Vì vậy trên **máy thật có GPU**, `Full GPU`/`Hybrid` có thể được
+gán nhãn từ số đo thật; trên emulator (GPU delegate không khả dụng) kết quả vẫn PENDING/UNKNOWN như
+trước. Chi tiết thiết kế: [`docs/TV1_API_PROPOSAL.md`](../../docs/TV1_API_PROPOSAL.md).
 
 1. Chọn thẻ kịch bản và bấm nút **Chạy** của thẻ đó (tên nút theo kịch bản, vd. "Chạy Full GPU",
    "Chạy CPU-only"). Mỗi kịch bản chạy độc lập, có vùng kết quả riêng và hiển thị trung bình **ngay
@@ -195,26 +201,29 @@ hiển thị "phân vùng chưa xác định".
    ghi chú là "nhiều patch" (end-to-end latency).
 5. **Full GPU** trên emulator hiển thị **PENDING** kèm lý do `GPU delegate reports device unsupported`
    (engine fail init), không chạy 50 lượt và không hiển thị số. **Hybrid** luôn **PENDING** kèm lý do
-   LiteRT 1.4.2 không cung cấp phân vùng op GPU/CPU, cần TV1 tìm cơ chế native/log — không riêng
-   emulator, vì engine chưa có `Backend.HYBRID` và app không thể chủ động yêu cầu chạy lai.
+   *"Không ép được chạy lai: engine không có backend Hybrid và GPU delegate tự quyết phân vùng
+   (max_delegated_partitions=1). Hybrid chỉ ghi nhận nếu lần chạy GPU thực tế phân vùng một phần —
+   xem kết quả thẻ Full GPU."* — không riêng emulator, vì app không thể chủ động yêu cầu chạy lai.
 6. Trên máy thật:
    - **Full GPU**: nếu `Backend.GPU` khởi tạo thành công, app chạy thật 5 warm-up + 50 đo và hiển thị
-     số đo. Với LiteRT 1.4.2, `Result.partitionKnown = false` nên nhãn là **"GPU — phân vùng chưa
-     xác định"** kèm cảnh báo: *"Engine xác nhận GPU delegate khởi tạo thành công, nhưng LiteRT 1.4.2
-     không cung cấp thông tin phân vùng graph. Số đo này không khẳng định Full GPU hay Hybrid; nhãn
-     khẳng định chỉ xuất hiện khi engine trả partitionKnown=true."* App **không dán nhãn khẳng định
-     "Full GPU"** cho số này. Nhãn `Full GPU` chỉ xuất hiện khi engine trả
-     `partitionKnown=true && fullGpu=true` (tương lai, xem
-     [`docs/TV1_API_PROPOSAL.md`](../../docs/TV1_API_PROPOSAL.md)).
-   - **Hybrid**: luôn PENDING cho đến khi TV1 tìm được cơ chế native/log xác định phân vùng (và trả
-     `partitionKnown=true, fullGpu=false` cho một lần chạy GPU thật) — app không thể chủ động chạy
-     lai, không điền số giả.
+     số đo. Probe native của engine đo phân vùng graph: `G == T == 1387` → nhãn **"Full GPU"**;
+     `0 < G < T` → nhãn **"Hybrid"** kèm số op thật (`G/T`, `gpuPercentage = 100*G/T`) và ghi chú
+     rằng đây chính là số Hybrid thật của lần chạy GPU này; probe không đo được (thiếu native lib…)
+     → nhãn **"GPU — phân vùng chưa xác định"** kèm cảnh báo *"Engine xác nhận GPU delegate khởi tạo
+     thành công, nhưng probe native không đo được phân vùng graph trên thiết bị này. Số đo này không
+     khẳng định Full GPU hay Hybrid; nhãn khẳng định chỉ xuất hiện khi engine trả
+     partitionKnown=true."* App không bao giờ tự suy ra nhãn khi `partitionKnown = false`.
+   - **Hybrid**: luôn PENDING vì không ép được chạy lai (engine không có `Backend.HYBRID`,
+     `max_delegated_partitions=1` và delegate tự quyết định phân vùng). Số Hybrid thật chỉ được ghi
+     nhận khi lần chạy GPU thực tế có `0 < G < T`, và khi đó nó nằm ở **thẻ Full GPU** với nhãn
+     `Hybrid`; thẻ Hybrid không chạy riêng và không điền số giả.
 7. Hủy chỉ có hiệu lực **sau lượt restore đang chạy** (engine không ngắt được giữa chừng); với ảnh
    lớn như 1280×720, mỗi lượt có thể mất từ ~15 s (host nhanh) đến ~40–60 s (host chậm), nên phải
    chờ tối đa khoảng một lượt.
 8. Thẻ **PENDING** hiển thị khi: Full GPU fail init (emulator — GPU delegate unsupported), Hybrid trên
-   mọi thiết bị (LiteRT không cung cấp phân vùng op GPU/CPU — cần TV1), và mọi kịch bản chưa chạy
-   được. AUTO fallback (nếu có) không được tính là GPU: nhãn vẫn là `CPU`.
+   mọi thiết bị (không ép được chạy lai — engine không có backend Hybrid, delegate tự quyết phân
+   vùng), và mọi kịch bản chưa chạy được. AUTO fallback (nếu có) không được tính là GPU: nhãn vẫn
+   là `CPU`.
 
 **Số liệu tham khảo lịch sử** — đo thật trên emulator ở phiên bản màn hình benchmark một cấu hình
 trước đây (A4/A5), chỉ để kiểm chức năng, **không dùng cho báo cáo** và không phải số liệu chính thức
@@ -263,11 +272,15 @@ thức phải đo trên điện thoại thật (nhóm C).
   `GPU delegate reports device unsupported`. Chọn `AUTO` sẽ fallback CPU và UI hiển thị đúng lý do,
   backend thực tế là **CPU** (fallback không được ghi nhận là GPU). Chọn `GPU` trực tiếp sẽ hiện lỗi
   init trên UI, app không crash.
-- **GPU/Hybrid và benchmark trên điện thoại thật: PENDING** (nhóm C). API phân vùng của TV1 đã có
-  field (`partitionKnown`, `fullGpu`, `gpuPercentage`), nhưng LiteRT 1.4.2 Java API không cung cấp
-  số op GPU/CPU nên mọi kết quả GPU có `partitionKnown=false` → app hiển thị "GPU — phân vùng chưa
-  xác định", không dán nhãn Full GPU/Hybrid khẳng định. Chưa có số liệu chính thức; không dùng số
-  trên emulator thay cho máy thật.
+- **Phân vùng GPU/Full GPU/Hybrid trên điện thoại thật (nhóm C):** engine đã có probe JNI
+  (telemetry + error reporter, T = 1387 op) nên trên máy thật có GPU, kết quả `Backend.GPU` có thể
+  trả `partitionKnown = true` với số op thật: `G == T` → `Full GPU`, `0 < G < T` → `Hybrid`,
+  `gpuPercentage = 100*G/T`. Khi probe fail (hoặc emulator), `partitionKnown = false` và app hiển
+  thị "GPU — phân vùng chưa xác định", không dán nhãn khẳng định. **Không ép được Hybrid**: engine
+  không có `Backend.HYBRID`, `max_delegated_partitions=1` và GPU delegate tự quyết định phân vùng;
+  thẻ Hybrid luôn PENDING, số Hybrid thật chỉ được ghi nhận ở thẻ Full GPU nếu lần chạy GPU thực tế
+  phân vùng một phần. Chưa có số liệu chính thức trên máy thật; không dùng số trên emulator thay cho
+  máy thật.
 - Model ~64 MB nằm trong APK và phải để **không nén** (`noCompress += "tflite"`) vì engine đọc bằng
   `AssetManager.openFd`.
 - Đây là bản **debug**; APK release hoàn chỉnh thuộc công việc đóng gói C4.
