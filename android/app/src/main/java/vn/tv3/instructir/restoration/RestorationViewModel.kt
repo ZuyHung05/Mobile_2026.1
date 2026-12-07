@@ -34,6 +34,12 @@ data class RestorationUiState(
     val elapsedMs: Long? = null,
     val actualBackend: RestorationEngine.Backend? = null,
     val fallbackReason: String? = null,
+    /** Thông tin phân vùng engine trả về; null khi chưa có kết quả chạy. */
+    val partitionKnown: Boolean? = null,
+    val fullGpu: Boolean? = null,
+    val gpuOpCount: Int? = null,
+    val totalOpCount: Int? = null,
+    val gpuPercentage: Float? = null,
 ) {
     /** Chỉ cho chạy khi có ảnh và không có tác vụ nào đang chạy. */
     val canRestore: Boolean
@@ -50,6 +56,32 @@ data class RestorationUiState(
             val output = outputBitmap
             val outputSize = output?.let { "${it.width}×${it.height}" } ?: "—"
             return "${input.width}×${input.height} → $outputSize"
+        }
+
+    /**
+     * Nhãn phân vùng GPU/CPU từ `RestorationEngine.Result`; null khi chưa có kết quả.
+     *
+     * Quy tắc cứng: chỉ gọi "Full GPU" khi `backend == GPU && partitionKnown && fullGpu`;
+     * chỉ gọi "Hybrid" khi `backend == GPU && partitionKnown && !fullGpu`; CPU (kể cả AUTO
+     * fallback) luôn là "CPU" dù `partitionKnown = true, fullGpu = false`.
+     */
+    val partitionSummary: String?
+        get() {
+            val backend = actualBackend ?: return null
+            if (partitionKnown != true) {
+                return if (backend == RestorationEngine.Backend.GPU) {
+                    "Chưa xác định — LiteRT 1.4.2 không cung cấp số op GPU/CPU"
+                } else {
+                    "Chưa xác định"
+                }
+            }
+            return when {
+                backend == RestorationEngine.Backend.GPU && fullGpu == true ->
+                    "Full GPU (engine xác nhận 100% op)"
+                backend == RestorationEngine.Backend.GPU ->
+                    "Hybrid (một phần op chạy GPU)"
+                else -> "CPU (0% op GPU)"
+            }
         }
 }
 
@@ -78,6 +110,11 @@ class RestorationViewModel(
                 elapsedMs = null,
                 actualBackend = null,
                 fallbackReason = null,
+                partitionKnown = null,
+                fullGpu = null,
+                gpuOpCount = null,
+                totalOpCount = null,
+                gpuPercentage = null,
                 errorMessage = null,
                 infoMessage = bitmap?.let { "Đã chọn ảnh đầu vào." },
             )
@@ -115,6 +152,11 @@ class RestorationViewModel(
                     elapsedMs = null,
                     actualBackend = null,
                     fallbackReason = null,
+                    partitionKnown = null,
+                    fullGpu = null,
+                    gpuOpCount = null,
+                    totalOpCount = null,
+                    gpuPercentage = null,
                     infoMessage = null,
                     errorMessage = "Chưa có ảnh đầu vào. Hãy chọn ảnh trước khi chạy restore.",
                 )
@@ -131,6 +173,11 @@ class RestorationViewModel(
                     elapsedMs = null,
                     actualBackend = null,
                     fallbackReason = null,
+                    partitionKnown = null,
+                    fullGpu = null,
+                    gpuOpCount = null,
+                    totalOpCount = null,
+                    gpuPercentage = null,
                     errorMessage = null,
                     infoMessage = "Đang chạy restore trên worker thread…",
                 )
@@ -147,6 +194,11 @@ class RestorationViewModel(
                                     elapsedMs = outcome.elapsedMs,
                                     actualBackend = outcome.backend,
                                     fallbackReason = outcome.fallbackReason,
+                                    partitionKnown = outcome.partitionKnown,
+                                    fullGpu = outcome.fullGpu,
+                                    gpuOpCount = outcome.gpuOpCount,
+                                    totalOpCount = outcome.totalOpCount,
+                                    gpuPercentage = outcome.gpuPercentage,
                                     errorMessage = null,
                                     infoMessage = "Restore hoàn tất.",
                                 )

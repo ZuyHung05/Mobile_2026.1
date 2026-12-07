@@ -159,7 +159,7 @@ private fun ConfigCard(
             )
             Text(
                 text = "Backend cố định theo từng kịch bản: Full GPU → GPU, CPU-only → CPU, " +
-                    "Hybrid → chưa có API engine (PENDING).",
+                    "Hybrid → PENDING (LiteRT không cung cấp phân vùng op GPU/CPU).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -363,13 +363,33 @@ private fun ResultDetails(result: BenchmarkResultUi) {
     InfoRow("Thiết bị", result.deviceModel)
     InfoRow("Nhãn thiết bị/backend", result.deviceLabel)
     InfoRow("Backend thực tế", result.actualBackend.displayName())
+    InfoRow("Nhãn phân vùng", result.partitionLabel)
+    InfoRow("Phân vùng GPU/CPU", result.partitionDetailLabel)
     if (result.actualBackend == RestorationEngine.Backend.GPU) {
-        Text(
-            text = "Engine xác nhận GPU delegate khởi tạo thành công; mức phân vùng graph " +
-                "thực tế cần xác minh thêm bằng log thiết bị (theo ghi chú của engine TV1).",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        val notice = when {
+            !result.partitionKnown ->
+                "Engine xác nhận GPU delegate khởi tạo thành công, nhưng LiteRT 1.4.2 không " +
+                    "cung cấp thông tin phân vùng graph. Số đo này không khẳng định Full GPU " +
+                    "hay Hybrid; nhãn khẳng định chỉ xuất hiện khi engine trả " +
+                    "partitionKnown=true."
+            result.fullGpu ->
+                "Engine xác nhận toàn bộ op chạy GPU delegate (partitionKnown=true, " +
+                    "fullGpu=true)."
+            else ->
+                "Engine xác nhận phân vùng lai: ${result.partitionDetailLabel}."
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                text = notice,
+                modifier = Modifier.padding(12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
     }
     InfoRow("Fallback", result.fallbackReason ?: "Không")
     InfoRow(

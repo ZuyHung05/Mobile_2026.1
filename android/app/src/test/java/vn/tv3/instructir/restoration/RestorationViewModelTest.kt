@@ -100,6 +100,11 @@ class RestorationViewModelTest {
                     backend = RestorationEngine.Backend.CPU,
                     fallbackReason = "GPU initialization failed: unsupported",
                     elapsedMs = 1234L,
+                    partitionKnown = true,
+                    fullGpu = false,
+                    gpuOpCount = 0,
+                    totalOpCount = -1,
+                    gpuPercentage = 0f,
                 ),
             ),
         )
@@ -115,6 +120,13 @@ class RestorationViewModelTest {
         assertEquals(RestorationEngine.Backend.CPU, state.actualBackend)
         assertEquals("GPU initialization failed: unsupported", state.fallbackReason)
         assertEquals(1234L, state.elapsedMs)
+        // Thông tin phân vùng từ engine được giữ nguyên; CPU (kể cả fallback) là 0% op GPU.
+        assertEquals(true, state.partitionKnown)
+        assertEquals(false, state.fullGpu)
+        assertEquals(0, state.gpuOpCount)
+        assertEquals(-1, state.totalOpCount)
+        assertEquals(0f, state.gpuPercentage)
+        assertEquals("CPU (0% op GPU)", state.partitionSummary)
         assertNull(state.errorMessage)
         assertNotNull(state.infoMessage)
         assertEquals(1, executor.calls)

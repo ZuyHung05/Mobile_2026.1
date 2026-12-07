@@ -21,6 +21,11 @@ class BenchmarkRunnerTest {
     private class RecordingEngine(
         private val backend: RestorationEngine.Backend = RestorationEngine.Backend.CPU,
         private val fallbackReason: String? = null,
+        private val partitionKnown: Boolean = backend == RestorationEngine.Backend.CPU,
+        private val fullGpu: Boolean = false,
+        private val gpuOpCount: Int = if (backend == RestorationEngine.Backend.CPU) 0 else -1,
+        private val totalOpCount: Int = -1,
+        private val gpuPercentage: Float = if (backend == RestorationEngine.Backend.CPU) 0f else -1f,
         private val failure: Throwable? = null,
         private val nullOutput: Boolean = false,
         private val duringRestore: (() -> Unit)? = null,
@@ -43,6 +48,11 @@ class BenchmarkRunnerTest {
                 bitmap = if (nullOutput) null else bitmap,
                 backend = backend,
                 fallbackReason = fallbackReason,
+                partitionKnown = partitionKnown,
+                fullGpu = fullGpu,
+                gpuOpCount = gpuOpCount,
+                totalOpCount = totalOpCount,
+                gpuPercentage = gpuPercentage,
             )
         }
 
@@ -196,6 +206,64 @@ class BenchmarkRunnerTest {
         // AUTO fallback phải báo CPU thực tế kèm lý do, không được ghi nhận là GPU.
         assertEquals(RestorationEngine.Backend.CPU, outcome.actualBackend)
         assertEquals("GPU initialization failed: unsupported", outcome.fallbackReason)
+    }
+
+    @Test
+    fun partitionMetadata_isPropagatedFromEngineOutput() = runBlocking {
+        val cpuEngine = RecordingEngine(
+            backend = RestorationEngine.Backend.CPU,
+            partitionKnown = true,
+            fullGpu = false,
+            gpuOpCount = 0,
+            totalOpCount = -1,
+            gpuPercentage = 0f,
+        )
+        val cpuOutcome = BenchmarkRunner(RestorationRunner.EngineFactory { cpuEngine })
+            .run(config(warmupRuns = 0, measuredRuns = 1), TestBitmaps.fake()) {}
+            .getOrThrow()
+
+        assertTrue(cpuOutcome.partitionKnown)
+        assertFalse(cpuOutcome.fullGpu)
+        assertEquals(0, cpuOutcome.gpuOpCount)
+        assertEquals(-1, cpuOutcome.totalOpCount)
+        assertEquals(0f, cpuOutcome.gpuPercentage, 0f)
+
+        // Trường hợp tương lai: engine tìm được cơ chế xác minh phân vùng 100% GPU.
+        val gpuEngine = RecordingEngine(
+            backend = RestorationEngine.Backend.GPU,
+            partitionKnown = true,
+            fullGpu = true,
+            gpuOpCount = 120,
+            totalOpCount = 120,
+            gpuPercentage = 100f,
+        )
+        val gpuOutcome = BenchmarkRunner(RestorationRunner.EngineFactory { gpuEngine })
+            .run(config(backend = RestorationEngine.Backend.GPU, warmupRuns = 0, measuredRuns = 1), TestBitmaps.fake()) {}
+            .getOrThrow()
+
+        assertTrue(gpuOutcome.partitionKnown)
+        assertTrue(gpuOutcome.fullGpu)
+        assertEquals(120, gpuOutcome.gpuOpCount)
+        assertEquals(120, gpuOutcome.totalOpCount)
+        assertEquals(100f, gpuOutcome.gpuPercentage, 0f)
+    }
+
+    @Test
+    fun gpuOutcome_unknownPartition_doesNotInventCountsOrFullGpu() = runBlocking {
+        val engine = RecordingEngine(backend = RestorationEngine.Backend.GPU)
+        val runner = BenchmarkRunner(RestorationRunner.EngineFactory { engine })
+
+        val outcome = runner.run(
+            config(backend = RestorationEngine.Backend.GPU, warmupRuns = 0, measuredRuns = 1),
+            TestBitmaps.fake(),
+        ) {}.getOrThrow()
+
+        // LiteRT 1.4.2: GPU delegate init OK nhưng không có số op/partition.
+        assertFalse(outcome.partitionKnown)
+        assertFalse(outcome.fullGpu)
+        assertEquals(-1, outcome.gpuOpCount)
+        assertEquals(-1, outcome.totalOpCount)
+        assertEquals(-1f, outcome.gpuPercentage, 0f)
     }
 
     @Test

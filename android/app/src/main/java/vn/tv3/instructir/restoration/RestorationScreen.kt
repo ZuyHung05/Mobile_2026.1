@@ -424,6 +424,9 @@ private fun StatusCard(state: RestorationUiState) {
                     label = "Fallback",
                     value = state.fallbackReason ?: if (state.actualBackend != null) "Không" else "—",
                 )
+                state.partitionSummary?.let { summary ->
+                    InfoRow(label = "Phân vùng GPU/CPU", value = summary)
+                }
                 state.fallbackReason?.let { reason ->
                     Text(
                         text = "Lý do fallback: $reason",

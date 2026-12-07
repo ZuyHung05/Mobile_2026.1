@@ -41,6 +41,13 @@ data class BenchmarkResultUi(
     val deviceLabel: String,
     val actualBackend: RestorationEngine.Backend,
     val fallbackReason: String?,
+    /** Lấy từ `RestorationEngine.Result.partitionKnown` — CPU: true; GPU LiteRT: false. */
+    val partitionKnown: Boolean,
+    /** Chỉ true khi engine xác minh 100% op chạy GPU delegate (hiện luôn false). */
+    val fullGpu: Boolean,
+    val gpuOpCount: Int,
+    val totalOpCount: Int,
+    val gpuPercentage: Float,
     /** Thời gian load model, đo riêng — không cộng vào latency. */
     val engineInitMs: Long,
     val totalElapsedMs: Long,
@@ -50,6 +57,39 @@ data class BenchmarkResultUi(
 ) {
     val averageLabel: String get() = formatMs(averageMs)
     val medianLabel: String get() = formatMs(medianMs)
+
+    /**
+     * Nhãn phân vùng theo quy tắc cứng — không suy diễn từ `backend` một mình:
+     * - `GPU && partitionKnown && fullGpu` → "Full GPU" (đường này chưa xảy ra thật với LiteRT).
+     * - `GPU && partitionKnown && !fullGpu` → "Hybrid".
+     * - `GPU && !partitionKnown` → "GPU — phân vùng chưa xác định" (hành vi hiện tại).
+     * - CPU (kể cả AUTO fallback, `partitionKnown = true, fullGpu = false`) → "CPU".
+     */
+    val partitionLabel: String
+        get() = when {
+            actualBackend == RestorationEngine.Backend.GPU && partitionKnown && fullGpu -> "Full GPU"
+            actualBackend == RestorationEngine.Backend.GPU && partitionKnown -> "Hybrid"
+            actualBackend == RestorationEngine.Backend.GPU ->
+                "GPU — phân vùng chưa xác định"
+            actualBackend == RestorationEngine.Backend.CPU -> "CPU"
+            else -> "Chưa xác định (backend ${actualBackend.name})"
+        }
+
+    /** Chi tiết số op GPU/CPU; nói rõ LiteRT không cung cấp số khi `partitionKnown = false`. */
+    val partitionDetailLabel: String
+        get() = when {
+            !partitionKnown -> if (actualBackend == RestorationEngine.Backend.GPU) {
+                "Chưa xác định — LiteRT 1.4.2 không cung cấp số op GPU/CPU"
+            } else {
+                "Chưa xác định"
+            }
+            totalOpCount > 0 && gpuOpCount >= 0 ->
+                "$gpuOpCount/$totalOpCount op GPU (${formatPercent(gpuPercentage)})"
+            fullGpu -> "100% op GPU (engine xác nhận fullGpu)"
+            gpuPercentage < 0f -> "Chưa xác định số op"
+            gpuPercentage <= 0f -> "0% op GPU — toàn bộ graph chạy CPU"
+            else -> "${formatPercent(gpuPercentage)} op GPU"
+        }
 
     val latencyLabel: String
         get() = if (isMultiPatch) {
@@ -61,6 +101,8 @@ data class BenchmarkResultUi(
 
     companion object {
         fun formatMs(value: Double): String = String.format(Locale.US, "%.1f", value)
+
+        fun formatPercent(value: Float): String = String.format(Locale.US, "%.0f%%", value)
     }
 }
 
@@ -426,6 +468,11 @@ private fun BenchmarkOutcome.toUi(device: DeviceInfo): BenchmarkResultUi = Bench
     deviceLabel = deviceLabel(device, actualBackend),
     actualBackend = actualBackend,
     fallbackReason = fallbackReason,
+    partitionKnown = partitionKnown,
+    fullGpu = fullGpu,
+    gpuOpCount = gpuOpCount,
+    totalOpCount = totalOpCount,
+    gpuPercentage = gpuPercentage,
     engineInitMs = engineInitMs,
     totalElapsedMs = totalElapsedMs,
     imageWidth = imageWidth,

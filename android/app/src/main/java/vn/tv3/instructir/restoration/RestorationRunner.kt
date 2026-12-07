@@ -8,7 +8,16 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import vn.tv1.restoration.RestorationEngine
 
-/** Kết quả của một lần chạy restore trọn vòng đời engine. */
+/**
+ * Kết quả của một lần chạy restore trọn vòng đời engine.
+ *
+ * Các field phân vùng lấy nguyên từ `RestorationEngine.Result`:
+ * - CPU (kể cả AUTO fallback): `partitionKnown = true`, `fullGpu = false`,
+ *   `gpuOpCount = 0`, `totalOpCount = -1`, `gpuPercentage = 0`.
+ * - GPU: `partitionKnown = false`, `fullGpu = false`, các số = `-1` — LiteRT 1.4.2 Java
+ *   không có cơ chế đếm op/partition nên engine không thể xác nhận Full GPU hay Hybrid.
+ * - Giá trị mặc định (`false`/`-1`) mang nghĩa "chưa xác định", không khẳng định gì.
+ */
 data class RestorationOutcome(
     val bitmap: Bitmap,
     /** Backend thực tế engine đã dùng (AUTO fallback thì đây là CPU). */
@@ -17,6 +26,16 @@ data class RestorationOutcome(
     val fallbackReason: String?,
     /** Thời gian quanh đúng lệnh engine.restore (System.nanoTime), mili-giây. */
     val elapsedMs: Long,
+    /** Engine xác nhận thông tin phân vùng op GPU/CPU cho lần chạy này. */
+    val partitionKnown: Boolean = false,
+    /** Chỉ true khi engine xác minh toàn bộ op chạy GPU delegate (hiện luôn false). */
+    val fullGpu: Boolean = false,
+    /** Số op delegated cho GPU; 0 với CPU, -1 khi chưa xác định. */
+    val gpuOpCount: Int = -1,
+    /** Tổng số op của graph; -1 khi chưa xác định. */
+    val totalOpCount: Int = -1,
+    /** `gpuOpCount / totalOpCount * 100`; 0 với CPU, -1 khi chưa xác định. */
+    val gpuPercentage: Float = -1f,
 )
 
 /**
@@ -77,6 +96,11 @@ class RestorationRunner internal constructor(
                     backend = output.backend,
                     fallbackReason = output.fallbackReason,
                     elapsedMs = elapsedMs,
+                    partitionKnown = output.partitionKnown,
+                    fullGpu = output.fullGpu,
+                    gpuOpCount = output.gpuOpCount,
+                    totalOpCount = output.totalOpCount,
+                    gpuPercentage = output.gpuPercentage,
                 ),
             )
         } catch (cancellation: CancellationException) {
@@ -104,6 +128,11 @@ class RestorationRunner internal constructor(
         val bitmap: Bitmap?,
         val backend: RestorationEngine.Backend,
         val fallbackReason: String?,
+        val partitionKnown: Boolean = false,
+        val fullGpu: Boolean = false,
+        val gpuOpCount: Int = -1,
+        val totalOpCount: Int = -1,
+        val gpuPercentage: Float = -1f,
     )
 
     /** Handle engine tối thiểu để test vòng đời bằng fake. */
@@ -127,6 +156,11 @@ class RestorationRunner internal constructor(
                 bitmap = result.bitmap,
                 backend = result.backend,
                 fallbackReason = result.fallbackReason,
+                partitionKnown = result.partitionKnown,
+                fullGpu = result.fullGpu,
+                gpuOpCount = result.gpuOpCount,
+                totalOpCount = result.totalOpCount,
+                gpuPercentage = result.gpuPercentage,
             )
         }
 

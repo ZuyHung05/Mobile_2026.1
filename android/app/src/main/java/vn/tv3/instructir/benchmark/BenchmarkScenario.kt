@@ -5,12 +5,15 @@ import vn.tv1.restoration.RestorationEngine
 /**
  * Ba kịch bản benchmark bắt buộc của đồ án, mỗi kịch bản chạy và hiển thị kết quả độc lập.
  *
- * Engine TV1 hiện chỉ có `Backend { CPU, GPU, AUTO }`:
- * - [FULL_GPU]  → `Backend.GPU` (yêu cầu GPU delegate, không fallback CPU).
+ * Engine TV1 hiện có `Backend { CPU, GPU, AUTO }` và `Result` có thêm thông tin phân vùng
+ * (`partitionKnown`, `fullGpu`, `gpuPercentage`, …):
+ * - [FULL_GPU]  → `Backend.GPU` (yêu cầu GPU delegate, không fallback CPU). Nhãn kết quả chỉ là
+ *   "Full GPU" khi engine trả `partitionKnown = true && fullGpu = true`; với LiteRT 1.4.2 hiện
+ *   tại engine trả `partitionKnown = false` nên nhãn là "GPU — phân vùng chưa xác định".
  * - [CPU_ONLY]  → `Backend.CPU`.
- * - [HYBRID]    → engine **chưa có** backend hybrid và **chưa có** API phân vùng op GPU/CPU,
- *   nên không thể chạy thật. Kịch bản này luôn ở trạng thái PENDING kèm ghi chú gửi TV1;
- *   màn hình không được bịa số cho Hybrid.
+ * - [HYBRID]    → engine **chưa có** backend hybrid và **chưa có** API phân vùng op GPU/CPU
+ *   (`partitionKnown` luôn false cho GPU), nên không thể chạy thật. Kịch bản này luôn ở trạng
+ *   thái PENDING kèm ghi chú gửi TV1; màn hình không được bịa số cho Hybrid.
  */
 enum class BenchmarkScenario(
     val label: String,
@@ -23,15 +26,17 @@ enum class BenchmarkScenario(
     FULL_GPU(
         label = "Full GPU",
         requestedBackend = RestorationEngine.Backend.GPU,
-        description = "Mô hình chạy hoàn toàn trên GPU: engine yêu cầu GPU delegate và " +
-            "không fallback CPU. Trên emulator GPU delegate thường không khả dụng → " +
-            "app báo lỗi và để kết quả PENDING, không điền số.",
+        description = "Yêu cầu engine chạy toàn bộ mô hình trên GPU (không fallback CPU). " +
+            "Chỉ gắn nhãn khẳng định \"Full GPU\" khi engine xác nhận partitionKnown=true và " +
+            "fullGpu=true; với LiteRT 1.4.2 hiện tại, kết quả đo được gắn nhãn \"GPU — phân " +
+            "vùng chưa xác định\". Trên emulator GPU delegate thường không khả dụng → PENDING.",
         runnable = true,
     ),
     HYBRID(
         label = "Hybrid",
         requestedBackend = null,
-        description = "Một phần mô hình chạy GPU, phần còn lại chạy CPU.",
+        description = "Một phần mô hình chạy GPU, phần còn lại chạy CPU. Chưa chạy được vì " +
+            "LiteRT không cung cấp phân vùng op GPU/CPU nên không thể ép hay xác minh cấu hình lai.",
         runnable = false,
     ),
     CPU_ONLY(
@@ -48,9 +53,13 @@ enum class BenchmarkScenario(
     }
 }
 
-/** Ghi chú bắt buộc trên thẻ Hybrid: engine chưa có API phân vùng op GPU/CPU. */
+/**
+ * Ghi chú bắt buộc trên thẻ Hybrid: LiteRT 1.4.2 không cung cấp phân vùng op GPU/CPU,
+ * cần TV1 tìm cơ chế native/log để xác định.
+ */
 const val HYBRID_PENDING_REASON =
-    "Cần TV1 bổ sung API phân vùng op GPU/CPU (đề xuất: xem docs/TV1_API_PROPOSAL.md)"
+    "LiteRT 1.4.2 không cung cấp phân vùng op GPU/CPU; cần TV1 tìm cơ chế native " +
+        "để xác định phân vùng (xem docs/TV1_API_PROPOSAL.md)"
 
 enum class ScenarioStatus {
     /** Chưa chạy lần nào trong phiên hiện tại. */

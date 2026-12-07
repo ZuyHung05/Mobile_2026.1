@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -24,6 +25,11 @@ class RestorationRunnerTest {
         private val duringRestore: (() -> Unit)? = null,
         private val backend: RestorationEngine.Backend = RestorationEngine.Backend.CPU,
         private val fallbackReason: String? = null,
+        private val partitionKnown: Boolean = backend == RestorationEngine.Backend.CPU,
+        private val fullGpu: Boolean = false,
+        private val gpuOpCount: Int = if (backend == RestorationEngine.Backend.CPU) 0 else -1,
+        private val totalOpCount: Int = -1,
+        private val gpuPercentage: Float = if (backend == RestorationEngine.Backend.CPU) 0f else -1f,
     ) : RestorationRunner.EngineHandle {
         val events = mutableListOf<Pair<String, Thread>>()
         var closeCount = 0
@@ -35,7 +41,16 @@ class RestorationRunnerTest {
             events += "restore" to Thread.currentThread()
             duringRestore?.invoke()
             failure?.let { throw it }
-            return RestorationRunner.EngineOutput(outputBitmap, backend, fallbackReason)
+            return RestorationRunner.EngineOutput(
+                bitmap = outputBitmap,
+                backend = backend,
+                fallbackReason = fallbackReason,
+                partitionKnown = partitionKnown,
+                fullGpu = fullGpu,
+                gpuOpCount = gpuOpCount,
+                totalOpCount = totalOpCount,
+                gpuPercentage = gpuPercentage,
+            )
         }
 
         override fun close() {
@@ -134,6 +149,42 @@ class RestorationRunnerTest {
         // AUTO fallback phải báo backend thực tế là CPU, kèm lý do.
         assertEquals(RestorationEngine.Backend.CPU, outcome.backend)
         assertEquals("GPU initialization failed: unsupported", outcome.fallbackReason)
+    }
+
+    @Test
+    fun partitionMetadata_isPropagatedFromEngineResult() = runBlocking {
+        // CPU (kể cả AUTO fallback): engine xác nhận toàn bộ graph chạy CPU, 0 op GPU.
+        val cpuEngine = RecordingEngine(
+            outputBitmap = TestBitmaps.fake(),
+            backend = RestorationEngine.Backend.CPU,
+            partitionKnown = true,
+            fullGpu = false,
+            gpuOpCount = 0,
+            totalOpCount = -1,
+            gpuPercentage = 0f,
+        )
+        val cpuOutcome = RestorationRunner(RestorationRunner.EngineFactory { cpuEngine })
+            .restore(RestorationEngine.Backend.AUTO, RestorationEngine.Task.DENOISING, TestBitmaps.fake())
+            .getOrThrow()
+        assertTrue(cpuOutcome.partitionKnown)
+        assertFalse(cpuOutcome.fullGpu)
+        assertEquals(0, cpuOutcome.gpuOpCount)
+        assertEquals(-1, cpuOutcome.totalOpCount)
+        assertEquals(0f, cpuOutcome.gpuPercentage, 0f)
+
+        // GPU: LiteRT 1.4.2 không cung cấp số op/partition → không được bịa số.
+        val gpuEngine = RecordingEngine(
+            outputBitmap = TestBitmaps.fake(),
+            backend = RestorationEngine.Backend.GPU,
+        )
+        val gpuOutcome = RestorationRunner(RestorationRunner.EngineFactory { gpuEngine })
+            .restore(RestorationEngine.Backend.GPU, RestorationEngine.Task.DENOISING, TestBitmaps.fake())
+            .getOrThrow()
+        assertFalse(gpuOutcome.partitionKnown)
+        assertFalse(gpuOutcome.fullGpu)
+        assertEquals(-1, gpuOutcome.gpuOpCount)
+        assertEquals(-1, gpuOutcome.totalOpCount)
+        assertEquals(-1f, gpuOutcome.gpuPercentage, 0f)
     }
 
     @Test

@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -76,6 +77,11 @@ class BenchmarkViewModelTest {
     private fun outcome(
         backend: RestorationEngine.Backend = RestorationEngine.Backend.CPU,
         fallbackReason: String? = null,
+        partitionKnown: Boolean = backend == RestorationEngine.Backend.CPU,
+        fullGpu: Boolean = false,
+        gpuOpCount: Int = if (backend == RestorationEngine.Backend.CPU) 0 else -1,
+        totalOpCount: Int = -1,
+        gpuPercentage: Float = if (backend == RestorationEngine.Backend.CPU) 0f else -1f,
         averageMs: Double = 623.4,
         warmupRuns: Int = 5,
         measuredRuns: Int = 50,
@@ -91,6 +97,11 @@ class BenchmarkViewModelTest {
         measuredRuns = measuredRuns,
         actualBackend = backend,
         fallbackReason = fallbackReason,
+        partitionKnown = partitionKnown,
+        fullGpu = fullGpu,
+        gpuOpCount = gpuOpCount,
+        totalOpCount = totalOpCount,
+        gpuPercentage = gpuPercentage,
         engineInitMs = 850,
         totalElapsedMs = 35_000,
         imageWidth = width,
@@ -202,6 +213,9 @@ class BenchmarkViewModelTest {
         assertEquals("Emulator CPU", result.deviceLabel)
         assertEquals(RestorationEngine.Backend.CPU, result.actualBackend)
         assertNull(result.fallbackReason)
+        assertTrue(result.partitionKnown)
+        assertFalse(result.fullGpu)
+        assertEquals("CPU", result.partitionLabel)
         assertEquals(600L, result.minMs)
         assertEquals(700L, result.maxMs)
         assertEquals("620.0", result.medianLabel)
@@ -265,7 +279,7 @@ class BenchmarkViewModelTest {
     }
 
     @Test
-    fun fullGpu_successOnRealDevice_showsRealGpuResult() = runTest(dispatcher) {
+    fun fullGpu_successOnRealDevice_showsRealGpuResult_withUnknownPartitionLabel() = runTest(dispatcher) {
         val executor = FakeExecutor(
             result = Result.success(outcome(backend = RestorationEngine.Backend.GPU)),
         )
@@ -282,6 +296,121 @@ class BenchmarkViewModelTest {
         assertEquals("GPU (máy thật)", result.deviceLabel)
         assertNull(result.fallbackReason)
         assertEquals(RestorationEngine.Backend.GPU, executor.lastConfig?.backend)
+
+        // LiteRT 1.4.2 trả partitionKnown=false: không được khẳng định Full GPU/Hybrid.
+        assertFalse(result.partitionKnown)
+        assertFalse(result.fullGpu)
+        assertEquals("GPU — phân vùng chưa xác định", result.partitionLabel)
+        assertNotEquals("Full GPU", result.partitionLabel)
+        assertNotEquals("Hybrid", result.partitionLabel)
+        assertTrue(result.partitionDetailLabel.contains("LiteRT 1.4.2 không cung cấp số op GPU/CPU"))
+    }
+
+    @Test
+    fun gpu_unknownPartition_isNeverLabelledFullGpuOrHybrid() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                outcome(
+                    backend = RestorationEngine.Backend.GPU,
+                    partitionKnown = false,
+                    fullGpu = false,
+                    gpuOpCount = -1,
+                    totalOpCount = -1,
+                    gpuPercentage = -1f,
+                ),
+            ),
+        )
+        val model = viewModel(executor, deviceInfo = realDevice)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.FULL_GPU)
+        advanceUntilIdle()
+
+        val result = model.uiState.value.scenario(FULL_GPU).result!!
+        assertEquals(ScenarioStatus.SUCCESS, model.uiState.value.scenario(FULL_GPU).status)
+        assertEquals("GPU — phân vùng chưa xác định", result.partitionLabel)
+        assertFalse("GPU chưa rõ phân vùng không được gán Hybrid", result.partitionLabel.contains("Hybrid"))
+        assertNotEquals("Full GPU", result.partitionLabel)
+    }
+
+    @Test
+    fun gpu_knownFullPartition_isLabelledFullGpu() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                outcome(
+                    backend = RestorationEngine.Backend.GPU,
+                    partitionKnown = true,
+                    fullGpu = true,
+                    gpuOpCount = 120,
+                    totalOpCount = 120,
+                    gpuPercentage = 100f,
+                ),
+            ),
+        )
+        val model = viewModel(executor, deviceInfo = realDevice)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.FULL_GPU)
+        advanceUntilIdle()
+
+        val result = model.uiState.value.scenario(FULL_GPU).result!!
+        assertTrue(result.partitionKnown)
+        assertTrue(result.fullGpu)
+        assertEquals("Full GPU", result.partitionLabel)
+        assertEquals("120/120 op GPU (100%)", result.partitionDetailLabel)
+    }
+
+    @Test
+    fun gpu_knownPartialPartition_isLabelledHybrid() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                outcome(
+                    backend = RestorationEngine.Backend.GPU,
+                    partitionKnown = true,
+                    fullGpu = false,
+                    gpuOpCount = 40,
+                    totalOpCount = 100,
+                    gpuPercentage = 40f,
+                ),
+            ),
+        )
+        val model = viewModel(executor, deviceInfo = realDevice)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.FULL_GPU)
+        advanceUntilIdle()
+
+        val result = model.uiState.value.scenario(FULL_GPU).result!!
+        assertTrue(result.partitionKnown)
+        assertFalse(result.fullGpu)
+        assertEquals("Hybrid", result.partitionLabel)
+        assertEquals("40/100 op GPU (40%)", result.partitionDetailLabel)
+    }
+
+    @Test
+    fun cpu_withKnownPartition_isLabelledCpu_neverHybrid() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                outcome(
+                    backend = RestorationEngine.Backend.CPU,
+                    partitionKnown = true,
+                    fullGpu = false,
+                    gpuOpCount = 0,
+                    totalOpCount = -1,
+                    gpuPercentage = 0f,
+                ),
+            ),
+        )
+        val model = viewModel(executor)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.CPU_ONLY)
+        advanceUntilIdle()
+
+        val result = model.uiState.value.scenario(CPU_ONLY).result!!
+        assertEquals("CPU", result.partitionLabel)
+        assertNotEquals("Hybrid", result.partitionLabel)
+        assertEquals("0% op GPU — toàn bộ graph chạy CPU", result.partitionDetailLabel)
     }
 
     @Test
@@ -305,6 +434,12 @@ class BenchmarkViewModelTest {
         assertEquals("Emulator CPU", result.deviceLabel)
         assertEquals("GPU initialization failed: unsupported", result.fallbackReason)
         assertFalse(result.deviceLabel.contains("GPU"))
+        // AUTO fallback là CPU đã xác minh: nhãn CPU, tuyệt đối không phải Hybrid/Full GPU.
+        assertTrue(result.partitionKnown)
+        assertFalse(result.fullGpu)
+        assertEquals("CPU", result.partitionLabel)
+        assertNotEquals("Hybrid", result.partitionLabel)
+        assertNotEquals("Full GPU", result.partitionLabel)
     }
 
     @Test
@@ -320,7 +455,8 @@ class BenchmarkViewModelTest {
         val hybrid = model.uiState.value.scenario(HYBRID)
         assertEquals(ScenarioStatus.PENDING, hybrid.status)
         assertEquals(HYBRID_PENDING_REASON, hybrid.pendingReason)
-        assertTrue(hybrid.pendingReason!!.contains("Cần TV1 bổ sung API phân vùng op GPU/CPU"))
+        assertTrue(hybrid.pendingReason!!.contains("LiteRT 1.4.2 không cung cấp phân vùng op GPU/CPU"))
+        assertTrue(hybrid.pendingReason!!.contains("cần TV1 tìm cơ chế native"))
         assertNull(hybrid.result)
         assertNull(hybrid.errorMessage)
         assertEquals("Hybrid không có API engine thì không được gọi executor", 0, executor.calls)

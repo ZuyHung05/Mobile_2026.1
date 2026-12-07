@@ -54,6 +54,16 @@ data class BenchmarkOutcome(
     val measuredRuns: Int,
     val actualBackend: RestorationEngine.Backend,
     val fallbackReason: String?,
+    /**
+     * Thông tin phân vùng lấy từ `RestorationEngine.Result` của lượt chạy đầu tiên.
+     * CPU (kể cả AUTO fallback) → `true`; GPU → `false` (LiteRT không có cơ chế đếm op).
+     */
+    val partitionKnown: Boolean = false,
+    /** Chỉ true khi engine xác minh 100% op chạy GPU delegate (hiện luôn false). */
+    val fullGpu: Boolean = false,
+    val gpuOpCount: Int = -1,
+    val totalOpCount: Int = -1,
+    val gpuPercentage: Float = -1f,
     /** Thời gian khởi tạo engine (load model), chỉ để tham khảo — không tính vào latency. */
     val engineInitMs: Long,
     /** Toàn bộ thời gian chạy (init + warm-up + đo), chỉ để tham khảo. */
@@ -143,12 +153,22 @@ class BenchmarkRunner internal constructor(
 
             var actualBackend = config.backend
             var fallbackReason: String? = null
+            var partitionKnown = false
+            var fullGpu = false
+            var gpuOpCount = -1
+            var totalOpCount = -1
+            var gpuPercentage = -1f
             var backendCaptured = false
 
             fun captureBackend(output: RestorationRunner.EngineOutput) {
                 if (backendCaptured) return
                 actualBackend = output.backend
                 fallbackReason = output.fallbackReason
+                partitionKnown = output.partitionKnown
+                fullGpu = output.fullGpu
+                gpuOpCount = output.gpuOpCount
+                totalOpCount = output.totalOpCount
+                gpuPercentage = output.gpuPercentage
                 backendCaptured = true
             }
 
@@ -189,6 +209,11 @@ class BenchmarkRunner internal constructor(
                     measuredRuns = config.measuredRuns,
                     actualBackend = actualBackend,
                     fallbackReason = fallbackReason,
+                    partitionKnown = partitionKnown,
+                    fullGpu = fullGpu,
+                    gpuOpCount = gpuOpCount,
+                    totalOpCount = totalOpCount,
+                    gpuPercentage = gpuPercentage,
                     engineInitMs = engineInitMs,
                     totalElapsedMs = (System.nanoTime() - runStartedNs) / 1_000_000L,
                     imageWidth = config.imageWidth,
@@ -235,6 +260,11 @@ class BenchmarkRunner internal constructor(
                 bitmap = result.bitmap,
                 backend = result.backend,
                 fallbackReason = result.fallbackReason,
+                partitionKnown = result.partitionKnown,
+                fullGpu = result.fullGpu,
+                gpuOpCount = result.gpuOpCount,
+                totalOpCount = result.totalOpCount,
+                gpuPercentage = result.gpuPercentage,
             )
         }
 
