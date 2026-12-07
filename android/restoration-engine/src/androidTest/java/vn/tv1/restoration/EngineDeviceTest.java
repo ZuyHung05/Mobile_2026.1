@@ -34,6 +34,12 @@ public final class EngineDeviceTest {
         try (RestorationEngine engine = new RestorationEngine(context, RestorationEngine.Backend.CPU)) {
             RestorationEngine.Result result = engine.restore(input, RestorationEngine.Task.DEBLURRING);
             assertEquals(RestorationEngine.Backend.CPU, result.backend);
+            assertTrue(result.partitionKnown);
+            assertFalse(result.fullGpu);
+            assertEquals(0, result.gpuOpCount);
+            assertEquals(-1, result.totalOpCount);
+            assertEquals(0f, result.gpuPercentage, 0f);
+            assertNull(result.fallbackReason);
             assertEquals(input.getWidth(), result.bitmap.getWidth());
             assertEquals(input.getHeight(), result.bitmap.getHeight());
             int[] pixels = new int[input.getWidth() * input.getHeight()];
@@ -80,6 +86,28 @@ public final class EngineDeviceTest {
         verify(RestorationEngine.Backend.GPU, true);
     }
 
+    @Test public void gpuResultNeverClaimsUnverifiedPartition() throws Exception {
+        try (CompatibilityList list = new CompatibilityList()) {
+            assumeTrue("GPU delegate unsupported on device", list.isDelegateSupportedOnThisDevice());
+        }
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Bitmap input = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+        input.eraseColor(0xff536781);
+        try (RestorationEngine engine = new RestorationEngine(context, RestorationEngine.Backend.GPU)) {
+            RestorationEngine.Result result = engine.restore(input, RestorationEngine.Task.DENOISING);
+            assertEquals(RestorationEngine.Backend.GPU, result.backend);
+            assertNull(result.fallbackReason);
+            assertFalse(result.partitionKnown);
+            assertFalse(result.fullGpu);
+            assertEquals(-1, result.gpuOpCount);
+            assertEquals(-1, result.totalOpCount);
+            assertEquals(-1f, result.gpuPercentage, 0f);
+            result.bitmap.recycle();
+        } finally {
+            input.recycle();
+        }
+    }
+
     @Test public void publicApiAndAutoBackend() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Bitmap input = Bitmap.createBitmap(1, 257, Bitmap.Config.ARGB_8888);
@@ -100,7 +128,21 @@ public final class EngineDeviceTest {
                 assertEquals(first.bitmap.getPixel(0, y), hardwareResult.bitmap.getPixel(0, y));
                 assertEquals(255, first.bitmap.getPixel(0, y) >>> 24);
             }
-            if (first.backend == RestorationEngine.Backend.CPU) assertNotNull(first.fallbackReason);
+            if (first.backend == RestorationEngine.Backend.CPU) {
+                assertNotNull(first.fallbackReason);
+                assertTrue("AUTO fallback is a verified all-CPU run", first.partitionKnown);
+                assertFalse(first.fullGpu);
+                assertEquals(0, first.gpuOpCount);
+                assertEquals(-1, first.totalOpCount);
+                assertEquals(0f, first.gpuPercentage, 0f);
+            } else {
+                assertEquals(RestorationEngine.Backend.GPU, first.backend);
+                assertFalse("LiteRT 1.4.2 Java API exposes no partition counters", first.partitionKnown);
+                assertFalse(first.fullGpu);
+                assertEquals(-1, first.gpuOpCount);
+                assertEquals(-1, first.totalOpCount);
+                assertEquals(-1f, first.gpuPercentage, 0f);
+            }
             Log.i("TV1RestorationTest", "AUTO backend=" + first.backend + " reason=" + first.fallbackReason +
                     " native_heap_before=" + nativeBefore + " native_heap_after=" + Debug.getNativeHeapAllocatedSize());
             first.bitmap.recycle();

@@ -27,16 +27,77 @@ public final class RestorationEngine implements AutoCloseable {
         final String asset;
         Task(String asset) { this.asset = asset; }
     }
+    /**
+     * CPU, GPU or AUTO (try GPU, fall back to CPU).
+     *
+     * <p>There is deliberately no HYBRID value: LiteRT 1.4.2's Java GPU delegate can neither force
+     * nor limit graph partitions ({@code GpuDelegateFactory.Options} exposes no max-partitions
+     * setting) and exposes no partition counters, so a HYBRID label could not be verified. Use
+     * {@link Result#partitionKnown}/{@link Result#fullGpu} to classify an actual run instead.
+     */
     public enum Backend { CPU, GPU, AUTO }
     public static final class Result {
         public final Bitmap bitmap;
         /** GPU means a delegate was requested successfully. Graph partitioning needs device logs. */
         public final Backend backend;
         public final String fallbackReason;
-        Result(Bitmap bitmap, Backend backend, String fallbackReason) {
+
+        /**
+         * Whether the partition fields below carry verified information for this result.
+         *
+         * <p>True for {@link Backend#CPU} results, including AUTO runs that fell back to CPU: the
+         * whole graph ran on CPU, so zero graph ops ran on the GPU delegate. {@link #totalOpCount}
+         * stays -1 because the total is not needed for CPU-only reporting. False for
+         * {@link Backend#GPU} results: LiteRT 1.4.2's Java API exposes no delegate/partition
+         * counters, and Android apps cannot read the native GPU delegate's partition logs, so the
+         * engine cannot claim either full or partial GPU coverage.
+         */
+        public final boolean partitionKnown;
+
+        /**
+         * True only when every graph op is verified to run on the GPU delegate.
+         *
+         * <p>Always false in this version: verification is unavailable through the LiteRT 1.4.2
+         * Java API, so a successful GPU delegate initialization is not evidence of full coverage.
+         */
+        public final boolean fullGpu;
+
+        /** Graph ops delegated to GPU: 0 for CPU results, -1 when unknown (every GPU result). */
+        public final int gpuOpCount;
+
+        /**
+         * Total graph op count: -1 when unknown. CPU results leave it unknown because the total is
+         * irrelevant for CPU-only reporting; GPU results leave it unknown because no Java API can
+         * obtain it.
+         */
+        public final int totalOpCount;
+
+        /**
+         * {@code gpuOpCount / totalOpCount * 100}: 0 for CPU results, -1 when unknown (every GPU
+         * result).
+         */
+        public final float gpuPercentage;
+
+        Result(Bitmap bitmap, Backend backend, String fallbackReason, boolean partitionKnown,
+               boolean fullGpu, int gpuOpCount, int totalOpCount, float gpuPercentage) {
             this.bitmap = bitmap;
             this.backend = backend;
             this.fallbackReason = fallbackReason;
+            this.partitionKnown = partitionKnown;
+            this.fullGpu = fullGpu;
+            this.gpuOpCount = gpuOpCount;
+            this.totalOpCount = totalOpCount;
+            this.gpuPercentage = gpuPercentage;
+        }
+
+        /** A CPU run (explicit or AUTO fallback) executes the whole graph on CPU; GPU coverage is known to be 0. */
+        static Result cpu(Bitmap bitmap, String fallbackReason) {
+            return new Result(bitmap, Backend.CPU, fallbackReason, true, false, 0, -1, 0f);
+        }
+
+        /** A GPU run has an opaque graph partition: the LiteRT Java API cannot report delegated op counts. */
+        static Result gpu(Bitmap bitmap) {
+            return new Result(bitmap, Backend.GPU, null, false, false, -1, -1, -1f);
         }
     }
 
@@ -146,7 +207,7 @@ public final class RestorationEngine implements AutoCloseable {
         }
         Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         result.setPixels(pixels, 0, width, 0, 0, width, height);
-        return new Result(result, backend, fallbackReason);
+        return backend == Backend.CPU ? Result.cpu(result, fallbackReason) : Result.gpu(result);
     }
 
     float[] restoreFloat(float[] rgb, int width, int height, Task task) throws IOException {
