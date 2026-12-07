@@ -39,9 +39,16 @@ Vấn đề:
    nhưng chỉ nhận một phần graph (chạy lai) vẫn trả `backend = GPU`, nên không dùng được để dán nhãn Hybrid.
 3. `fallbackReason` chỉ có khi fallback, không mô tả tỉ lệ phân vùng.
 
-Hệ quả phía app: nếu không có thêm thông tin, TV3 chỉ có thể đo CPU-only thật; Full GPU và Hybrid phải
-để **PENDING** kèm lý do, không được ghi số hay gán nhãn sai. Điều này đúng quy tắc "AUTO fallback không
-tính là GPU; chưa xác minh thì ghi PENDING" trong `docs/TV3_PLAN.md` mục 5.
+Hệ quả phía app (hành vi hiện tại, trước khi có API phân vùng):
+
+- **CPU-only**: đo thật, số thật.
+- **Full GPU**: nếu `Backend.GPU` khởi tạo thành công (máy thật) → app vẫn chạy thật 5 warm-up + 50 đo và
+  hiển thị số đo, kèm cảnh báo rõ "chưa xác minh toàn bộ op chạy trên GPU", và **không dán nhãn khẳng định
+  Full GPU** cho số đó; nếu init fail (emulator) → PENDING kèm lý do, không chạy, không số.
+- **Hybrid**: luôn PENDING kèm lý do cho đến khi có API phân vùng/HYBRID.
+
+Điều này đúng quy tắc "AUTO fallback không tính là GPU; chưa xác minh thì ghi PENDING" trong
+`docs/TV3_PLAN.md` mục 5 — không điền số giả, không gán nhãn sai.
 
 ---
 
@@ -128,12 +135,15 @@ báo thiết bị hỗ trợ — hỗ trợ delegate không đồng nghĩa deleg
 | **AUTO fallback** | `Result.backend = CPU`, `fallbackReason != null` | Không tính là GPU; app ghi rõ fallback |
 
 - Mỗi kịch bản benchmark chạy độc lập: tạo engine một lần → warm-up 5 → đo 50 → hiển thị trung bình.
-- App chỉ gán nhãn **Full GPU** khi có xác nhận `fullGpu = true`; chỉ gán nhãn **Hybrid** khi có
-  `partitionKnown = true` và `fullGpu = false`. Nếu `partitionKnown = false`, kết quả để trạng thái
-  "chưa xác định phân vùng" / PENDING — không điền số giả.
+- **Sau khi TV1 bổ sung API**: app chỉ gán nhãn **Full GPU** khi có xác nhận `fullGpu = true`; chỉ gán
+  nhãn **Hybrid** khi `partitionKnown = true` và `fullGpu = false`. Nếu `partitionKnown = false`, kết quả
+  để trạng thái "chưa xác định phân vùng" / PENDING — không điền số giả.
+- **Hành vi tạm thời (hiện tại, chưa có API phân vùng)**: Full GPU nếu `Backend.GPU` khởi tạo thành công
+  thì app vẫn đo thật 5+50 và hiển thị số thật kèm cảnh báo phân vùng chưa xác minh, **không dán nhãn
+  khẳng định "Full GPU"**; nếu init fail → PENDING kèm lý do, không chạy, không số. Hybrid **luôn**
+  PENDING (cả emulator lẫn máy thật) vì engine chưa có `Backend.HYBRID`/API phân vùng.
 - Trên emulator, GPU delegate không khởi tạo được nên Full GPU hiển thị PENDING kèm lý do, không chạy
-  50 lượt và không hiển thị số. Hybrid hiện **luôn** PENDING (cả emulator lẫn máy thật) vì engine chưa
-  có `Backend.HYBRID`/API phân vùng; khi TV1 bổ sung API, Hybrid mới chạy và dán nhãn được trên máy thật.
+  50 lượt và không hiển thị số.
 
 ---
 

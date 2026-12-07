@@ -160,8 +160,9 @@ Màn hình Benchmark đo **3 kịch bản độc lập** theo yêu cầu mới c
 | **Hybrid** | `HYBRID` (đề xuất TV1) | **PENDING** — chưa có API phân vùng op GPU/CPU | **PENDING** — cần API phân vùng TV1 |
 | **CPU-only** | `CPU` | Chạy thật, nhãn **"Emulator CPU"** | Chạy thật |
 
-1. Chọn thẻ kịch bản và bấm **Chạy benchmark (5 warm-up + 50 đo)** trên thẻ đó. Mỗi kịch bản chạy
-   độc lập, có vùng kết quả riêng và hiển thị trung bình **ngay trên app** khi chạy xong.
+1. Chọn thẻ kịch bản và bấm nút **Chạy** của thẻ đó (tên nút theo kịch bản, vd. "Chạy Full GPU",
+   "Chạy CPU-only"). Mỗi kịch bản chạy độc lập, có vùng kết quả riêng và hiển thị trung bình **ngay
+   trên app** khi chạy xong.
 2. Quy trình đo giống nhau cho cả 3 kịch bản:
    - Engine được tạo **một lần** trước khi đo; thời gian khởi tạo engine (`engineInitMs`) đo riêng
      và **không** cộng vào latency.
@@ -179,7 +180,8 @@ Màn hình Benchmark đo **3 kịch bản độc lập** theo yêu cầu mới c
    `Backend.HYBRID` và app không thể chủ động yêu cầu chạy lai.
 6. Trên máy thật:
    - **Full GPU**: nếu `Backend.GPU` khởi tạo thành công, app chạy thật 5 warm-up + 50 đo và hiển thị
-     số đo kèm cảnh báo rõ: *"Đã khởi tạo GPU delegate; chưa xác minh toàn bộ op chạy trên GPU"* — vì
+     số đo kèm cảnh báo rõ: *"Engine xác nhận GPU delegate khởi tạo thành công; mức phân vùng graph thực
+     tế cần xác minh thêm bằng log thiết bị (theo ghi chú của engine TV1)."* — vì
      API hiện tại `Backend {CPU, GPU, AUTO}` của TV1 **không** xác nhận phân vùng graph, nên app
      **không dán nhãn khẳng định "Full GPU"** cho số này. Xác nhận `fullGpu = true` /
      `gpuPercentage = 100` cần API phân vùng của TV1 (đề xuất:
