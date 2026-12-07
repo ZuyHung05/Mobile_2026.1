@@ -156,7 +156,7 @@ Màn hình Benchmark đo **3 kịch bản độc lập** theo yêu cầu mới c
 
 | Kịch bản | Backend app dùng | Trạng thái trên emulator | Trạng thái trên máy thật |
 |---|---|---|---|
-| **Full GPU** | `GPU` | **PENDING** — `GPU delegate reports device unsupported` | Cần TV1 xác nhận `fullGpu` |
+| **Full GPU** | `GPU` | **PENDING** — `GPU delegate reports device unsupported` (init fail) | Chạy thật nếu init OK, số kèm cảnh báo phân vùng chưa xác minh |
 | **Hybrid** | `HYBRID` (đề xuất TV1) | **PENDING** — chưa có API phân vùng op GPU/CPU | **PENDING** — cần API phân vùng TV1 |
 | **CPU-only** | `CPU` | Chạy thật, nhãn **"Emulator CPU"** | Chạy thật |
 
@@ -177,18 +177,21 @@ Màn hình Benchmark đo **3 kịch bản độc lập** theo yêu cầu mới c
    (engine fail init), không chạy 50 lượt và không hiển thị số. **Hybrid** luôn **PENDING** kèm lý do
    cần TV1 bổ sung API phân vùng op GPU/CPU — không riêng emulator, vì engine hiện chưa có
    `Backend.HYBRID` và app không thể chủ động yêu cầu chạy lai.
-6. Trên máy thật, hai kịch bản GPU chỉ được ghi số khi TV1 cung cấp thông tin phân vùng graph:
-   - **Full GPU** cần xác nhận toàn bộ op chạy GPU delegate (`fullGpu = true` / `gpuPercentage = 100`).
-   - **Hybrid** cần xác nhận một phần op rơi về CPU (`0 < gpuPercentage < 100`) — API hiện tại
-     `Backend {CPU, GPU, AUTO}` của TV1 **không** phân biệt được Full GPU và Hybrid.
-   - Đề xuất API gửi TV1: [`docs/TV1_API_PROPOSAL.md`](../../docs/TV1_API_PROPOSAL.md). Khi chưa có
-     API này, app để Full GPU/Hybrid là PENDING, **không** dán nhãn và **không** điền số giả.
+6. Trên máy thật:
+   - **Full GPU**: nếu `Backend.GPU` khởi tạo thành công, app chạy thật 5 warm-up + 50 đo và hiển thị
+     số đo kèm cảnh báo rõ: *"Đã khởi tạo GPU delegate; chưa xác minh toàn bộ op chạy trên GPU"* — vì
+     API hiện tại `Backend {CPU, GPU, AUTO}` của TV1 **không** xác nhận phân vùng graph, nên app
+     **không dán nhãn khẳng định "Full GPU"** cho số này. Xác nhận `fullGpu = true` /
+     `gpuPercentage = 100` cần API phân vùng của TV1 (đề xuất:
+     [`docs/TV1_API_PROPOSAL.md`](../../docs/TV1_API_PROPOSAL.md)).
+   - **Hybrid**: luôn PENDING cho đến khi TV1 bổ sung API phân vùng op GPU/CPU — engine hiện chưa có
+     `Backend.HYBRID`, app không thể chủ động chạy lai, không điền số giả.
 7. Hủy chỉ có hiệu lực **sau lượt restore đang chạy** (engine không ngắt được giữa chừng); với ảnh
    lớn như 1280×720, mỗi lượt có thể mất từ ~15 s (host nhanh) đến ~40–60 s (host chậm), nên phải
    chờ tối đa khoảng một lượt.
-8. Thẻ **PENDING** luôn hiển thị cho các cấu hình chưa xác minh: Full GPU trên emulator (và trên máy
-   thật khi chưa có xác nhận phân vùng TV1), Hybrid trên mọi thiết bị cho đến khi có API phân vùng,
-   và benchmark máy thật nói chung. AUTO fallback (nếu có) không được tính là GPU.
+8. Thẻ **PENDING** hiển thị khi: Full GPU fail init (emulator — GPU delegate unsupported), Hybrid trên
+   mọi thiết bị (chờ API phân vùng TV1), và mọi kịch bản chưa chạy được. AUTO fallback (nếu có)
+   không được tính là GPU.
 
 **Số liệu tham khảo lịch sử** — đo thật trên emulator ở phiên bản màn hình benchmark một cấu hình
 trước đây (A4/A5), chỉ để kiểm chức năng, **không dùng cho báo cáo** và không phải số liệu chính thức
