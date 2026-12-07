@@ -133,6 +133,93 @@ class RestorationViewModelTest {
     }
 
     @Test
+    fun partitionSummary_gpuWithoutPartitionInfo_reportsUnknown() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                RestorationOutcome(
+                    bitmap = TestBitmaps.fake(),
+                    backend = RestorationEngine.Backend.GPU,
+                    fallbackReason = null,
+                    elapsedMs = 500L,
+                    partitionKnown = false,
+                    fullGpu = false,
+                    gpuOpCount = -1,
+                    totalOpCount = -1,
+                    gpuPercentage = -1f,
+                ),
+            ),
+        )
+        val viewModel = RestorationViewModel(executor)
+        viewModel.onImageSelected(TestBitmaps.fake())
+
+        viewModel.runRestore()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(RestorationEngine.Backend.GPU, state.actualBackend)
+        assertEquals(
+            "Chưa xác định — LiteRT 1.4.2 không cung cấp số op GPU/CPU",
+            state.partitionSummary,
+        )
+    }
+
+    @Test
+    fun partitionSummary_fullGpu_reportsFullGpu() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                RestorationOutcome(
+                    bitmap = TestBitmaps.fake(),
+                    backend = RestorationEngine.Backend.GPU,
+                    fallbackReason = null,
+                    elapsedMs = 500L,
+                    partitionKnown = true,
+                    fullGpu = true,
+                    gpuOpCount = 42,
+                    totalOpCount = 42,
+                    gpuPercentage = 100f,
+                ),
+            ),
+        )
+        val viewModel = RestorationViewModel(executor)
+        viewModel.onImageSelected(TestBitmaps.fake())
+
+        viewModel.runRestore()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(RestorationEngine.Backend.GPU, state.actualBackend)
+        assertEquals("Full GPU (engine xác nhận 100% op)", state.partitionSummary)
+    }
+
+    @Test
+    fun partitionSummary_partialGpu_reportsHybrid() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                RestorationOutcome(
+                    bitmap = TestBitmaps.fake(),
+                    backend = RestorationEngine.Backend.GPU,
+                    fallbackReason = null,
+                    elapsedMs = 500L,
+                    partitionKnown = true,
+                    fullGpu = false,
+                    gpuOpCount = 30,
+                    totalOpCount = 42,
+                    gpuPercentage = 71.4f,
+                ),
+            ),
+        )
+        val viewModel = RestorationViewModel(executor)
+        viewModel.onImageSelected(TestBitmaps.fake())
+
+        viewModel.runRestore()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(RestorationEngine.Backend.GPU, state.actualBackend)
+        assertEquals("Hybrid (một phần op chạy GPU)", state.partitionSummary)
+    }
+
+    @Test
     fun cancel_stopsRunningJobAndReportsCancelled() = runTest(dispatcher) {
         val executor = FakeExecutor(suspendForever = true)
         val viewModel = RestorationViewModel(executor)
