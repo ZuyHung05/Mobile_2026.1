@@ -291,11 +291,8 @@ thức phải đo trên điện thoại thật (nhóm C).
 - Model ~64 MB nằm trong APK và phải để **không nén** (`noCompress += "tflite"`) vì engine đọc bằng
   `AssetManager.openFd`.
 - Đây là bản **debug**; APK release hoàn chỉnh thuộc công việc đóng gói C4.
-- **Photo Picker trên emulator**: trên emulator trống chỉ thấy các ảnh đã được app lưu vào MediaStore.
-  Ở phiên A6, Photo Picker mở và trả URI nhưng `ContentResolver.openInputStream` trả null → UI báo
-  `Không đọc được ảnh đã chọn: Không mở được ảnh đã chọn.` (không crash). Lỗi tái hiện ở cả
-  Restoration lẫn YOLO với cùng `ImageLoading`, nên là lỗi MediaProvider/Photo Picker của emulator,
-  không phải code app; dùng gallery ảnh test hoặc kiểm lại trên máy thật/phiên emulator mới.
+- **Photo Picker trên emulator**: trên emulator trống chỉ thấy các ảnh đã có trong MediaStore
+  (ảnh do app lưu hoặc ảnh được đẩy/scan vào thư viện).
 - Môi trường dev hiện tại (Fedora 45, emulator 37.2.12): SwiftShader gây crash, cần chạy emulator với
   `-gpu host`, ví dụ
   `~/Android/Sdk/emulator/emulator -avd Medium_Phone_API_35 -no-window -no-audio -no-boot-anim -gpu host -no-snapshot -no-metrics`.

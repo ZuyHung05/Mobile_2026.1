@@ -26,15 +26,20 @@ object ImageLoading {
         try {
             val resolver = context.contentResolver
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            // BitmapFactory.decodeStream luôn trả null khi inJustDecodeBounds = true, nên phải
+            // kiểm tra null trên chính stream thay vì kết quả của .use { decodeStream(...) }.
+            val boundsStream = resolver.openInputStream(uri)
                 ?: throw IOException("Không mở được ảnh đã chọn.")
+            boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
                 throw IOException("Không đọc được kích thước ảnh đã chọn.")
             }
             val options = BitmapFactory.Options().apply {
                 inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
             }
-            val bitmap = resolver.openInputStream(uri)?.use {
+            val decodeStream = resolver.openInputStream(uri)
+                ?: throw IOException("Không mở được ảnh đã chọn.")
+            val bitmap = decodeStream.use {
                 BitmapFactory.decodeStream(it, null, options)
             } ?: throw IOException("Không giải mã được ảnh đã chọn.")
             Result.success(bitmap)
@@ -45,6 +50,11 @@ object ImageLoading {
         } catch (error: OutOfMemoryError) {
             Result.failure(IOException("Ảnh quá lớn để giải mã: $error", error))
         }
+    }
+
+    internal fun userMessage(error: Throwable): String {
+        val detail = error.message?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
+        return "Không đọc được ảnh đã chọn: $detail"
     }
 
     internal fun calculateInSampleSize(width: Int, height: Int, maxDimension: Int): Int {

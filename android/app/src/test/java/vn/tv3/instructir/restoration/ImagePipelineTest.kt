@@ -1,5 +1,6 @@
 package vn.tv3.instructir.restoration
 
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -49,5 +50,17 @@ class ImagePipelineTest {
             TestImageRepository.taskFromFileName("low_light.png"),
         )
         assertNull(TestImageRepository.taskFromFileName("unknown.png"))
+    }
+
+    @Test
+    fun userMessage_formatsImageLoadErrorsWithoutEngineMessage() {
+        assertEquals(
+            "Không đọc được ảnh đã chọn: Không mở được ảnh đã chọn.",
+            ImageLoading.userMessage(IOException("Không mở được ảnh đã chọn.")),
+        )
+        assertEquals(
+            "Không đọc được ảnh đã chọn: IllegalStateException",
+            ImageLoading.userMessage(IllegalStateException("   ")),
+        )
     }
 }

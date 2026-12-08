@@ -84,10 +84,7 @@ fun YoloEvaluationRoute(modifier: Modifier = Modifier) {
                         }
                     },
                     onFailure = { error ->
-                        viewModel.onImageLoadFailed(
-                            "Không đọc được ảnh đã chọn: " +
-                                (error.message ?: error::class.java.simpleName),
-                        )
+                        viewModel.onImageLoadFailed(ImageLoading.userMessage(error))
                     },
                 )
             }

@@ -77,7 +77,7 @@ fun RestorationRoute(modifier: Modifier = Modifier) {
             scope.launch {
                 ImageLoading.decode(context, uri).fold(
                     onSuccess = { bitmap -> viewModel.onImageSelected(bitmap) },
-                    onFailure = { error -> viewModel.onImageLoadFailed(error.toUserMessage()) },
+                    onFailure = { error -> viewModel.onImageLoadFailed(ImageLoading.userMessage(error)) },
                 )
             }
         }
