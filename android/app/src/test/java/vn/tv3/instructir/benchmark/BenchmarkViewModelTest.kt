@@ -128,7 +128,7 @@ class BenchmarkViewModelTest {
     }
 
     @Test
-    fun initialState_hasThreeScenarios_andOnlyHybridIsPendingWithoutNumbers() {
+    fun initialState_hasThreeScenarios_allIdleRunnableWithoutNumbers() {
         val state = BenchmarkUiState()
 
         assertEquals(3, state.scenarioStates.size)
@@ -140,16 +140,17 @@ class BenchmarkViewModelTest {
             ),
             BenchmarkScenario.displayOrder,
         )
-        assertEquals(ScenarioStatus.IDLE, state.scenario(FULL_GPU).status)
-        assertNull(state.scenario(FULL_GPU).result)
-        assertEquals(ScenarioStatus.IDLE, state.scenario(CPU_ONLY).status)
-        assertNull(state.scenario(CPU_ONLY).result)
+        // Cả 3 kịch bản (kể cả Hybrid) đều chưa chạy và không có số liệu giả.
+        assertTrue(state.scenarioStates.values.all { it.status == ScenarioStatus.IDLE })
+        assertTrue(state.scenarioStates.values.all { it.result == null })
+        assertTrue(state.scenarioStates.values.all { it.pendingReason == null })
 
-        val hybrid = state.scenario(HYBRID)
-        assertEquals(ScenarioStatus.PENDING, hybrid.status)
-        assertEquals(HYBRID_PENDING_REASON, hybrid.pendingReason)
-        assertNull(hybrid.result)
-        assertFalse(state.canRunScenario(HYBRID))
+        val model = viewModel(FakeExecutor())
+        model.onTestImagesLoaded(listOf(denoisingImage))
+        val loaded = model.uiState.value
+        assertTrue("Full GPU phải chạy được", loaded.canRunScenario(FULL_GPU))
+        assertTrue("Hybrid phải chạy được (dùng cấu hình GPU)", loaded.canRunScenario(HYBRID))
+        assertTrue("CPU-only phải chạy được", loaded.canRunScenario(CPU_ONLY))
     }
 
     @Test
@@ -234,7 +235,7 @@ class BenchmarkViewModelTest {
         // Hai kịch bản còn lại không bị ảnh hưởng.
         assertEquals(ScenarioStatus.IDLE, state.scenario(FULL_GPU).status)
         assertNull(state.scenario(FULL_GPU).result)
-        assertEquals(ScenarioStatus.PENDING, state.scenario(HYBRID).status)
+        assertEquals(ScenarioStatus.IDLE, state.scenario(HYBRID).status)
         assertNull(state.scenario(HYBRID).result)
     }
 
@@ -444,23 +445,184 @@ class BenchmarkViewModelTest {
     }
 
     @Test
-    fun hybrid_isAlwaysPendingWithHonestReason_andNeverCallsExecutor() = runTest(dispatcher) {
-        val executor = FakeExecutor()
-        val model = viewModel(executor)
+    fun hybrid_runsWithGpuBackend_andReportsRealHybridNumbers() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                outcome(
+                    backend = RestorationEngine.Backend.GPU,
+                    partitionKnown = true,
+                    fullGpu = false,
+                    gpuOpCount = 40,
+                    totalOpCount = 100,
+                    gpuPercentage = 40f,
+                ),
+            ),
+        )
+        val model = viewModel(executor, deviceInfo = realDevice)
         model.onTestImagesLoaded(listOf(denoisingImage))
-        assertFalse(model.uiState.value.canRunScenario(HYBRID))
+        assertTrue(model.uiState.value.canRunScenario(HYBRID))
 
         model.runBenchmark(BenchmarkScenario.HYBRID)
         advanceUntilIdle()
 
         val hybrid = model.uiState.value.scenario(HYBRID)
+        assertEquals(ScenarioStatus.SUCCESS, hybrid.status)
+        val result = hybrid.result!!
+        assertEquals("623.4", result.averageLabel)
+        assertEquals(50, result.measuredRuns)
+        assertEquals(5, result.warmupRuns)
+        assertEquals(RestorationEngine.Backend.GPU, result.actualBackend)
+        assertEquals("Hybrid", result.partitionLabel)
+        assertEquals("40/100 op GPU (40%)", result.partitionDetailLabel)
+        assertEquals(
+            "Đây là số Hybrid thật (40/100 op trên GPU).",
+            hybrid.hybridResultNotice,
+        )
+
+        // Hybrid chạy đúng cấu hình GPU và đúng quy trình đo của mọi kịch bản.
+        assertEquals(RestorationEngine.Backend.GPU, executor.lastConfig?.backend)
+        assertEquals(5, executor.lastConfig?.warmupRuns)
+        assertEquals(50, executor.lastConfig?.measuredRuns)
+        assertEquals(1, executor.calls)
+
+        // Kết quả của hai kịch bản còn lại không bị ảnh hưởng.
+        assertEquals(ScenarioStatus.IDLE, model.uiState.value.scenario(FULL_GPU).status)
+        assertEquals(ScenarioStatus.IDLE, model.uiState.value.scenario(CPU_ONLY).status)
+    }
+
+    @Test
+    fun hybrid_fullGpuPartition_showsRealNumber_withEquivalenceNotice() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                outcome(
+                    backend = RestorationEngine.Backend.GPU,
+                    partitionKnown = true,
+                    fullGpu = true,
+                    gpuOpCount = 1387,
+                    totalOpCount = 1387,
+                    gpuPercentage = 100f,
+                ),
+            ),
+        )
+        val model = viewModel(executor, deviceInfo = realDevice)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.HYBRID)
+        advanceUntilIdle()
+
+        val hybrid = model.uiState.value.scenario(HYBRID)
+        assertEquals(ScenarioStatus.SUCCESS, hybrid.status)
+        // Số đo là thật và vẫn được hiển thị, nhưng phải nói rõ bản chất: không có hybrid thật.
+        val result = hybrid.result!!
+        assertEquals("623.4", result.averageLabel)
+        assertEquals("Full GPU", result.partitionLabel)
+        assertEquals("1387/1387 op GPU (100%)", result.partitionDetailLabel)
+        assertEquals(
+            "GPU delegate nhận toàn bộ graph (G=T=1387) — không có hybrid thật; " +
+                "kết quả này tương đương Full GPU.",
+            hybrid.hybridResultNotice,
+        )
+        assertEquals(RestorationEngine.Backend.GPU, executor.lastConfig?.backend)
+    }
+
+    @Test
+    fun hybrid_unknownPartition_showsRealNumber_withUnknownWarning() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                outcome(
+                    backend = RestorationEngine.Backend.GPU,
+                    partitionKnown = false,
+                    fullGpu = false,
+                    gpuOpCount = -1,
+                    totalOpCount = -1,
+                    gpuPercentage = -1f,
+                ),
+            ),
+        )
+        val model = viewModel(executor, deviceInfo = realDevice)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.HYBRID)
+        advanceUntilIdle()
+
+        val hybrid = model.uiState.value.scenario(HYBRID)
+        assertEquals(ScenarioStatus.SUCCESS, hybrid.status)
+        // Probe fail: vẫn có số đo thật, nhưng không được kết luận Hybrid hay Full GPU.
+        assertNotNull(hybrid.result)
+        val result = hybrid.result!!
+        assertEquals("GPU — phân vùng chưa xác định", result.partitionLabel)
+        assertNotEquals("Hybrid", result.partitionLabel)
+        assertNotEquals("Full GPU", result.partitionLabel)
+        assertEquals(
+            "Phân vùng chưa xác định — không kết luận được Hybrid hay Full GPU.",
+            hybrid.hybridResultNotice,
+        )
+    }
+
+    @Test
+    fun hybrid_gpuInitFailure_showsClearError_andPendingCardWithoutNumbers() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.failure(
+                IllegalStateException(
+                    "GPU initialization failed",
+                    IllegalStateException("GPU delegate reports device unsupported"),
+                ),
+            ),
+        )
+        val model = viewModel(executor)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.HYBRID)
+        advanceUntilIdle()
+
+        val state = model.uiState.value
+        assertFalse(state.isRunning)
+        assertNull(state.errorMessage)
+        val hybrid = state.scenario(HYBRID)
         assertEquals(ScenarioStatus.PENDING, hybrid.status)
-        assertEquals(HYBRID_PENDING_REASON, hybrid.pendingReason)
-        assertTrue(hybrid.pendingReason!!.contains("Không ép được chạy lai"))
-        assertTrue(hybrid.pendingReason!!.contains("xem kết quả thẻ Full GPU"))
-        assertNull(hybrid.result)
-        assertNull(hybrid.errorMessage)
-        assertEquals("Hybrid không ép được thì không được gọi executor", 0, executor.calls)
+        assertNull("GPU init fail tuyệt đối không được điền số", hybrid.result)
+        assertNull(hybrid.hybridResultNotice)
+
+        val error = hybrid.errorMessage!!
+        assertTrue(error.startsWith("Không chạy được benchmark Hybrid: Engine lỗi:"))
+        assertTrue(error.contains("GPU delegate reports device unsupported"))
+
+        val reason = hybrid.pendingReason!!
+        assertTrue(reason.contains("GPU không khởi tạo được"))
+        assertTrue(reason.contains("GPU delegate reports device unsupported"))
+
+        // Đúng backend GPU được yêu cầu, không âm thầm fallback CPU.
+        assertEquals(RestorationEngine.Backend.GPU, executor.lastConfig?.backend)
+        // Có thể bấm chạy lại sau khi fail (không kẹt trạng thái).
+        assertTrue(state.canRunScenario(HYBRID))
+    }
+
+    @Test
+    fun hybrid_cpuFallback_isNeverLabelledHybrid() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                outcome(
+                    backend = RestorationEngine.Backend.CPU,
+                    fallbackReason = "GPU initialization failed: unsupported",
+                ),
+            ),
+        )
+        val model = viewModel(executor)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+
+        model.runBenchmark(BenchmarkScenario.HYBRID)
+        advanceUntilIdle()
+
+        val hybrid = model.uiState.value.scenario(HYBRID)
+        assertEquals(ScenarioStatus.SUCCESS, hybrid.status)
+        val result = hybrid.result!!
+        assertEquals(RestorationEngine.Backend.CPU, result.actualBackend)
+        assertEquals("CPU", result.partitionLabel)
+        assertNotEquals("Hybrid", result.partitionLabel)
+        assertEquals(
+            "Backend thực tế là CPU — kết quả này không phải Hybrid.",
+            hybrid.hybridResultNotice,
+        )
     }
 
     @Test
@@ -568,18 +730,39 @@ class BenchmarkViewModelTest {
     }
 
     @Test
-    fun changingConfig_clearsRunnableResults_butKeepsHybridPending() = runTest(dispatcher) {
-        val executor = FakeExecutor(result = Result.success(outcome()))
+    fun changingConfig_clearsResultsOfAllRunnableScenarios() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            resultFor = { config ->
+                if (config.backend == RestorationEngine.Backend.CPU) {
+                    Result.success(outcome(backend = RestorationEngine.Backend.CPU))
+                } else {
+                    Result.success(
+                        outcome(
+                            backend = RestorationEngine.Backend.GPU,
+                            partitionKnown = true,
+                            fullGpu = false,
+                            gpuOpCount = 40,
+                            totalOpCount = 100,
+                            gpuPercentage = 40f,
+                        ),
+                    )
+                }
+            },
+        )
         val model = viewModel(executor)
         model.onTestImagesLoaded(listOf(denoisingImage, deblurringImage))
         model.runBenchmark(BenchmarkScenario.CPU_ONLY)
         advanceUntilIdle()
+        model.runBenchmark(BenchmarkScenario.HYBRID)
+        advanceUntilIdle()
         assertNotNull(model.uiState.value.scenario(CPU_ONLY).result)
+        assertNotNull(model.uiState.value.scenario(HYBRID).result)
 
         model.selectTask(RestorationEngine.Task.DEBLURRING)
         assertNull(model.uiState.value.scenario(CPU_ONLY).result)
         assertEquals(ScenarioStatus.IDLE, model.uiState.value.scenario(CPU_ONLY).status)
-        assertEquals(ScenarioStatus.PENDING, model.uiState.value.scenario(HYBRID).status)
+        assertNull(model.uiState.value.scenario(HYBRID).result)
+        assertEquals(ScenarioStatus.IDLE, model.uiState.value.scenario(HYBRID).status)
 
         model.runBenchmark(BenchmarkScenario.CPU_ONLY)
         advanceUntilIdle()
@@ -588,6 +771,8 @@ class BenchmarkViewModelTest {
         model.selectImage(deblurringImage)
         assertNull(model.uiState.value.scenario(CPU_ONLY).result)
         assertEquals(ScenarioStatus.IDLE, model.uiState.value.scenario(CPU_ONLY).status)
+        assertNull(model.uiState.value.scenario(HYBRID).result)
+        assertEquals(ScenarioStatus.IDLE, model.uiState.value.scenario(HYBRID).status)
     }
 
     @Test

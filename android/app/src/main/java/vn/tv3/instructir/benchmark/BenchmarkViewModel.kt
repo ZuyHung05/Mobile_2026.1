@@ -216,29 +216,16 @@ class BenchmarkViewModel(
     }
 
     /**
-     * Chạy đúng một kịch bản. Hybrid không có API engine và không thể ép chạy lai nên tuyệt đối
-     * không gọi executor: thẻ Hybrid luôn PENDING kèm lý do trung thực, không có số giả. Số Hybrid
-     * thật chỉ xuất hiện ở thẻ Full GPU khi lần chạy GPU thực tế có phân vùng một phần (0 < G < T).
+     * Chạy đúng một kịch bản. Cả 3 kịch bản đều chạy thật: Hybrid dùng đúng cấu hình
+     * `Backend.GPU` (đường duy nhất để engine có thể phân vùng một phần) rồi tự phân loại kết
+     * quả từ số probe: `partitionKnown && !fullGpu` → Hybrid thật; `fullGpu` → không có hybrid
+     * thật, tương đương Full GPU; `!partitionKnown` → chưa kết luận được. Không có số giả.
      */
     fun runBenchmark(scenario: BenchmarkScenario) {
         val snapshot = _uiState.value
         if (snapshot.isRunning) return
 
         val backend = scenario.requestedBackend
-        if (!scenario.runnable || backend == null) {
-            _uiState.update {
-                it.copy(
-                    scenarioStates = it.scenarioStates.withScenario(
-                        ScenarioUiState(
-                            scenario = scenario,
-                            status = ScenarioStatus.PENDING,
-                            pendingReason = HYBRID_PENDING_REASON,
-                        ),
-                    ),
-                )
-            }
-            return
-        }
 
         val image = snapshot.selectedImage
         if (image == null) {
@@ -439,14 +426,15 @@ class BenchmarkViewModel(
 }
 
 /**
- * Lỗi của kịch bản: Full GPU không init được (thường gặp trên emulator) vẫn phải giữ thẻ
- * kết quả ở PENDING kèm lý do — không điền số. CPU lỗi là ERROR thông thường.
+ * Lỗi của kịch bản dùng GPU (Full GPU hoặc Hybrid): GPU không init được (thường gặp trên
+ * emulator) vẫn phải giữ thẻ kết quả ở PENDING kèm lý do — không điền số. CPU lỗi là ERROR
+ * thông thường.
  */
 private fun scenarioFailure(
     scenario: BenchmarkScenario,
     error: Throwable,
     message: String,
-): ScenarioUiState = if (scenario == BenchmarkScenario.FULL_GPU) {
+): ScenarioUiState = if (scenario.requestedBackend == RestorationEngine.Backend.GPU) {
     ScenarioUiState(
         scenario = scenario,
         status = ScenarioStatus.PENDING,

@@ -12,15 +12,16 @@ import vn.tv1.restoration.RestorationEngine
  *   "Hybrid" nếu 0 < G < T. Nếu probe không đo được (emulator, thiếu native lib…) engine trả
  *   `partitionKnown = false` và nhãn là "GPU — phân vùng chưa xác định".
  * - [CPU_ONLY]  → `Backend.CPU`.
- * - [HYBRID]    → engine **không có** backend Hybrid và **không ép được** phân vùng: GPU delegate
- *   tự quyết định (max_delegated_partitions=1). Kịch bản này luôn ở trạng thái PENDING và không
- *   gọi executor; số Hybrid thật chỉ được ghi nhận ở thẻ Full GPU nếu lần chạy GPU thực tế có
- *   0 < G < T. Màn hình không được bịa số cho Hybrid.
+ * - [HYBRID]    → cũng chạy `Backend.GPU`: engine **không có** backend Hybrid và **không ép được**
+ *   phân vùng (GPU delegate tự quyết định, max_delegated_partitions=1), nên kịch bản này chạy
+ *   đúng cấu hình GPU rồi tự phân loại kết quả từ số probe thật: 0 < G < T → số Hybrid thật;
+ *   G == T → không có hybrid thật (tương đương Full GPU); probe fail → chưa kết luận được.
+ *   Màn hình không được bịa số cho Hybrid.
  */
 enum class BenchmarkScenario(
     val label: String,
-    /** Backend gửi xuống engine; null khi engine không có backend tương ứng (Hybrid). */
-    val requestedBackend: RestorationEngine.Backend?,
+    /** Backend gửi xuống engine; mọi kịch bản đều yêu cầu một backend cụ thể. */
+    val requestedBackend: RestorationEngine.Backend,
     val description: String,
     /** false nếu engine chưa có API tương ứng — không cho bấm chạy, không tạo số giả. */
     val runnable: Boolean,
@@ -37,12 +38,14 @@ enum class BenchmarkScenario(
     ),
     HYBRID(
         label = "Hybrid",
-        requestedBackend = null,
-        description = "Một phần mô hình chạy GPU, phần còn lại chạy CPU. Không thể yêu cầu " +
-            "engine chạy lai: không có backend Hybrid và GPU delegate tự quyết phân vùng " +
-            "(max_delegated_partitions=1). Số Hybrid thật chỉ xuất hiện khi lần chạy GPU " +
-            "thực tế phân vùng một phần — xem thẻ Full GPU.",
-        runnable = false,
+        requestedBackend = RestorationEngine.Backend.GPU,
+        description = "Chạy cùng cấu hình GPU như Full GPU (engine không có backend Hybrid và " +
+            "không ép được phân vùng: GPU delegate tự quyết định, max_delegated_partitions=1). " +
+            "Sau khi đo, kết quả được phân loại từ số probe thật: 0 < G < T → số Hybrid thật; " +
+            "G == T → không có hybrid thật, tương đương Full GPU; probe không đo được → chưa " +
+            "kết luận được Hybrid hay Full GPU. Trên emulator GPU delegate thường không khả " +
+            "dụng → PENDING (GPU init fail).",
+        runnable = true,
     ),
     CPU_ONLY(
         label = "CPU-only",
@@ -58,16 +61,6 @@ enum class BenchmarkScenario(
     }
 }
 
-/**
- * Ghi chú bắt buộc trên thẻ Hybrid: không ép được chạy lai (engine không có backend Hybrid,
- * delegate tự quyết phân vùng); số Hybrid thật chỉ có khi lần chạy GPU thực tế phân vùng một
- * phần và được ghi nhận ở thẻ Full GPU.
- */
-const val HYBRID_PENDING_REASON =
-    "Không ép được chạy lai: engine không có backend Hybrid và GPU delegate tự quyết phân " +
-        "vùng (max_delegated_partitions=1). Hybrid chỉ ghi nhận nếu lần chạy GPU thực tế phân " +
-        "vùng một phần — xem kết quả thẻ Full GPU."
-
 enum class ScenarioStatus {
     /** Chưa chạy lần nào trong phiên hiện tại. */
     IDLE,
@@ -76,7 +69,7 @@ enum class ScenarioStatus {
     /** Đã đo thật thành công — [ScenarioUiState.result] có số liệu. */
     SUCCESS,
 
-    /** Không thể có số liệu trung thực (Hybrid thiếu API, GPU fail trên emulator). */
+    /** Không thể có số liệu trung thực (GPU init fail trên emulator). */
     PENDING,
 
     /** Kịch bản có thể chạy nhưng lần chạy lỗi — không có số liệu. */
@@ -93,20 +86,46 @@ data class ScenarioUiState(
     val pendingReason: String? = null,
     /** Lỗi hiển thị rõ ràng cho người dùng (nếu có). */
     val errorMessage: String? = null,
-)
+) {
+    /**
+     * Dòng kết luận trung thực riêng của thẻ Hybrid, chỉ có khi Hybrid đã đo thành công.
+     * Kịch bản khác không dùng vì kết quả của chúng đã có nhãn phân vùng tương ứng.
+     */
+    val hybridResultNotice: String?
+        get() = if (scenario == BenchmarkScenario.HYBRID && status == ScenarioStatus.SUCCESS) {
+            result?.let(::hybridResultNotice)
+        } else {
+            null
+        }
+}
 
-/** Trạng thái khởi tạo: Full GPU/CPU-only chưa chạy, Hybrid luôn PENDING kèm lý do không ép được chạy lai. */
+/**
+ * Phân loại kết quả của lần chạy GPU theo kịch bản Hybrid — chỉ dựa trên số probe thật:
+ * - CPU fallback: không phải Hybrid.
+ * - Probe không đo được: UNKNOWN, không kết luận Hybrid hay Full GPU.
+ * - G == T: đo thật nhưng không có hybrid thật, tương đương Full GPU.
+ * - 0 < G < T: đây là số Hybrid thật.
+ */
+internal fun hybridResultNotice(result: BenchmarkResultUi): String = when {
+    result.actualBackend == RestorationEngine.Backend.CPU ->
+        "Backend thực tế là CPU — kết quả này không phải Hybrid."
+    !result.partitionKnown ->
+        "Phân vùng chưa xác định — không kết luận được Hybrid hay Full GPU."
+    result.fullGpu -> {
+        val counts = if (result.totalOpCount > 0) "G=T=${result.totalOpCount}" else "G=T"
+        "GPU delegate nhận toàn bộ graph ($counts) — không có hybrid thật; " +
+            "kết quả này tương đương Full GPU."
+    }
+    result.totalOpCount > 0 ->
+        "Đây là số Hybrid thật (${result.gpuOpCount}/${result.totalOpCount} op trên GPU)."
+    else ->
+        "Đây là số Hybrid thật (probe xác nhận 0 < G < T)."
+}
+
+/** Trạng thái khởi tạo: cả 3 kịch bản đều chưa chạy, không có số liệu giả. */
 internal fun initialScenarioStates(): Map<BenchmarkScenario, ScenarioUiState> =
     BenchmarkScenario.displayOrder.associateWith { scenario ->
-        if (scenario == BenchmarkScenario.HYBRID) {
-            ScenarioUiState(
-                scenario = scenario,
-                status = ScenarioStatus.PENDING,
-                pendingReason = HYBRID_PENDING_REASON,
-            )
-        } else {
-            ScenarioUiState(scenario = scenario)
-        }
+        ScenarioUiState(scenario = scenario)
     }
 
 internal fun Map<BenchmarkScenario, ScenarioUiState>.withScenario(
@@ -115,8 +134,8 @@ internal fun Map<BenchmarkScenario, ScenarioUiState>.withScenario(
 
 /**
  * Xóa kết quả/lỗi của các kịch bản chạy được khi đổi cấu hình (task/ảnh), tránh hiển thị
- * số của cấu hình cũ. Hybrid giữ nguyên PENDING + ghi chú vì trạng thái đó không phụ thuộc
- * cấu hình đo.
+ * số của cấu hình cũ. Cả 3 kịch bản hiện đều chạy được (Hybrid chạy cấu hình GPU và tự
+ * phân loại), nên kết quả của tất cả đều bị xóa khi cấu hình đo thay đổi.
  */
 internal fun Map<BenchmarkScenario, ScenarioUiState>.resetRunnableScenarios():
     Map<BenchmarkScenario, ScenarioUiState> = mapValues { (scenario, state) ->

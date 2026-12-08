@@ -17,7 +17,7 @@ Package: `vn.tv3.instructir`. Giao diện Jetpack Compose, bottom navigation g�
 |---|---|
 | **Restoration** | Hoàn chỉnh (A3): chọn ảnh, chọn task/backend, chạy, xem trước/sau, lưu MediaStore |
 | **YOLO Evaluation** | Mock hoàn chỉnh (A6): Detection/Segmentation độc lập, overlay box/mask theo hợp đồng API draft; bảng mAP để trống chờ engine TV2 (nhóm B) |
-| **Benchmark** | Hoàn chỉnh trên emulator CPU (A4): warm-up 5 + đo 50, số liệu thật, có hủy và thẻ PENDING |
+| **Benchmark** | Hoàn chỉnh (A4): 3 kịch bản, warm-up 5 + đo 50, số liệu thật, có hủy; Hybrid chạy cấu hình GPU và tự phân loại kết quả |
 
 Cấu trúc chính của module:
 
@@ -98,9 +98,9 @@ adb shell am start -W -n vn.tv3.instructir/.MainActivity
 ```
 
 - `adb` mặc định nằm ở `~/Android/Sdk/platform-tools/adb` nếu chưa có trong `PATH`.
-- Unit test hiện có **93 test JVM**, tất cả PASS (A4.4):
+- Unit test hiện có **97 test JVM**, tất cả PASS (A4.4 + follow-up Hybrid, 2026-12-08):
   - Restoration: `RestorationRunnerTest` (10), `RestorationViewModelTest` (11), `ImagePipelineTest` (4)
-  - Benchmark: `BenchmarkRunnerTest` (14), `BenchmarkViewModelTest` (22), `DeviceInfoTest` (4)
+  - Benchmark: `BenchmarkRunnerTest` (14), `BenchmarkViewModelTest` (26), `DeviceInfoTest` (4)
   - YOLO: `MockYoloGeometryTest` (6), `OverlayTransformTest` (7), `YoloRunnerTest` (6),
     `YoloEvaluationViewModelTest` (9)
 - Kiểm tra model không bị nén trong APK (engine map bằng `AssetManager.openFd`, nếu nén sẽ lỗi):
@@ -163,7 +163,7 @@ Màn hình Benchmark đo **3 kịch bản độc lập** theo yêu cầu mới c
 | Kịch bản | Backend app dùng | Trạng thái trên emulator | Trạng thái trên máy thật |
 |---|---|---|---|
 | **Full GPU** | `GPU` | **PENDING** — `GPU delegate reports device unsupported` (init fail) | Chạy thật nếu init OK. Probe native đo phân vùng graph: `G == T == 1387` → nhãn **"Full GPU"**, `0 < G < T` → nhãn **"Hybrid"**; probe không đo được → nhãn **"GPU — phân vùng chưa xác định"** |
-| **Hybrid** | Chưa có backend (`null`) | **PENDING** — không ép được chạy lai (delegate tự quyết phân vùng) | **PENDING** — không ép được chạy lai; số Hybrid thật chỉ được ghi nhận ở thẻ Full GPU nếu lần chạy GPU thực tế có `0 < G < T` |
+| **Hybrid** | `GPU` (cùng cấu hình Full GPU) | **PENDING** — GPU delegate unsupported (init fail), không có số | Chạy thật 5 warm-up + 50 đo với `Backend.GPU`, sau đó **tự phân loại** từ số probe: `0 < G < T` → **Hybrid thật**; `G == T` → số thật nhưng **tương đương Full GPU** (không có hybrid thật); probe fail → **UNKNOWN** (không kết luận) |
 | **CPU-only** | `CPU` | Chạy thật, nhãn **"Emulator CPU"** | Chạy thật |
 
 API phân vùng của TV1 (`RestorationEngine.Result`) trả `partitionKnown`, `fullGpu`, `gpuOpCount`,
@@ -185,8 +185,8 @@ gán nhãn từ số đo thật; trên emulator (GPU delegate không khả dụn
 trước. Chi tiết thiết kế: [`docs/TV1_API_PROPOSAL.md`](../../docs/TV1_API_PROPOSAL.md).
 
 1. Chọn thẻ kịch bản và bấm nút **Chạy** của thẻ đó (tên nút theo kịch bản, vd. "Chạy Full GPU",
-   "Chạy CPU-only"). Mỗi kịch bản chạy độc lập, có vùng kết quả riêng và hiển thị trung bình **ngay
-   trên app** khi chạy xong.
+   "Chạy Hybrid", "Chạy CPU-only"). Mỗi kịch bản chạy độc lập, có vùng kết quả riêng và hiển thị
+   trung bình **ngay trên app** khi chạy xong.
 2. Quy trình đo giống nhau cho cả 3 kịch bản:
    - Engine được tạo **một lần** trước khi đo; thời gian khởi tạo engine (`engineInitMs`) đo riêng
      và **không** cộng vào latency.
@@ -199,11 +199,10 @@ trước. Chi tiết thiết kế: [`docs/TV1_API_PROPOSAL.md`](../../docs/TV1_A
 4. **CPU-only** chạy thật trên emulator; nhãn thiết bị/backend ghi rõ **"Emulator CPU"** để không nhầm
    với số liệu máy thật; nhãn phân vùng là `CPU` (0% op GPU, đã xác minh). Ảnh có cạnh > 256 px được
    ghi chú là "nhiều patch" (end-to-end latency).
-5. **Full GPU** trên emulator hiển thị **PENDING** kèm lý do `GPU delegate reports device unsupported`
-   (engine fail init), không chạy 50 lượt và không hiển thị số. **Hybrid** luôn **PENDING** kèm lý do
-   *"Không ép được chạy lai: engine không có backend Hybrid và GPU delegate tự quyết phân vùng
-   (max_delegated_partitions=1). Hybrid chỉ ghi nhận nếu lần chạy GPU thực tế phân vùng một phần —
-   xem kết quả thẻ Full GPU."* — không riêng emulator, vì app không thể chủ động yêu cầu chạy lai.
+5. **Full GPU** và **Hybrid** trên emulator đều hiển thị **PENDING** kèm lý do
+   `GPU delegate reports device unsupported` (engine fail init), không chạy 50 lượt, không hiển thị
+   số và không crash. Hybrid chạy cùng cấu hình `Backend.GPU` nên cũng fail init như Full GPU;
+   app không tự fallback CPU cho hai kịch bản này.
 6. Trên máy thật:
    - **Full GPU**: nếu `Backend.GPU` khởi tạo thành công, app chạy thật 5 warm-up + 50 đo và hiển thị
      số đo. Probe native của engine đo phân vùng graph: `G == T == 1387` → nhãn **"Full GPU"**;
@@ -213,17 +212,22 @@ trước. Chi tiết thiết kế: [`docs/TV1_API_PROPOSAL.md`](../../docs/TV1_A
      thành công, nhưng probe native không đo được phân vùng graph trên thiết bị này. Số đo này không
      khẳng định Full GPU hay Hybrid; nhãn khẳng định chỉ xuất hiện khi engine trả
      partitionKnown=true."* App không bao giờ tự suy ra nhãn khi `partitionKnown = false`.
-   - **Hybrid**: luôn PENDING vì không ép được chạy lai (engine không có `Backend.HYBRID`,
-     `max_delegated_partitions=1` và delegate tự quyết định phân vùng). Số Hybrid thật chỉ được ghi
-     nhận khi lần chạy GPU thực tế có `0 < G < T`, và khi đó nó nằm ở **thẻ Full GPU** với nhãn
-     `Hybrid`; thẻ Hybrid không chạy riêng và không điền số giả.
+   - **Hybrid**: bấm **Chạy Hybrid** để chạy thật cấu hình `Backend.GPU` (engine không có
+     `Backend.HYBRID`; `max_delegated_partitions=1` để GPU delegate tự quyết định phân vùng — đây là
+     đường duy nhất hybrid thực tế có thể xảy ra). Sau khi đo, app tự phân loại và hiển thị kèm số:
+     - `partitionKnown = true`, `0 < G < T` → nhãn **"Hybrid"**, dòng *"Đây là số Hybrid thật (G/T op
+       trên GPU)."*
+     - `partitionKnown = true`, `G == T` → số đo là thật nhưng thông báo *"GPU delegate nhận toàn bộ
+       graph (G=T=1387) — không có hybrid thật; kết quả này tương đương Full GPU."* (kết quả này
+       trùng với Full GPU, chỉ rõ bản chất).
+     - `partitionKnown = false` (probe fail) → vẫn hiển thị số đo kèm cảnh báo *"Phân vùng chưa xác
+       định — không kết luận được Hybrid hay Full GPU."*
+     App không điền số giả; GPU init fail → PENDING, không số.
 7. Hủy chỉ có hiệu lực **sau lượt restore đang chạy** (engine không ngắt được giữa chừng); với ảnh
    lớn như 1280×720, mỗi lượt có thể mất từ ~15 s (host nhanh) đến ~40–60 s (host chậm), nên phải
    chờ tối đa khoảng một lượt.
-8. Thẻ **PENDING** hiển thị khi: Full GPU fail init (emulator — GPU delegate unsupported), Hybrid trên
-   mọi thiết bị (không ép được chạy lai — engine không có backend Hybrid, delegate tự quyết phân
-   vùng), và mọi kịch bản chưa chạy được. AUTO fallback (nếu có) không được tính là GPU: nhãn vẫn
-   là `CPU`.
+8. Thẻ **PENDING** hiển thị khi: Full GPU hoặc Hybrid fail init (emulator — GPU delegate unsupported),
+   và mọi kịch bản chưa chạy được. AUTO fallback (nếu có) không được tính là GPU: nhãn vẫn là `CPU`.
 
 **Số liệu tham khảo lịch sử** — đo thật trên emulator ở phiên bản màn hình benchmark một cấu hình
 trước đây (A4/A5), chỉ để kiểm chức năng, **không dùng cho báo cáo** và không phải số liệu chính thức
@@ -276,11 +280,11 @@ thức phải đo trên điện thoại thật (nhóm C).
   (telemetry + error reporter, T = 1387 op) nên trên máy thật có GPU, kết quả `Backend.GPU` có thể
   trả `partitionKnown = true` với số op thật: `G == T` → `Full GPU`, `0 < G < T` → `Hybrid`,
   `gpuPercentage = 100*G/T`. Khi probe fail (hoặc emulator), `partitionKnown = false` và app hiển
-  thị "GPU — phân vùng chưa xác định", không dán nhãn khẳng định. **Không ép được Hybrid**: engine
-  không có `Backend.HYBRID`, `max_delegated_partitions=1` và GPU delegate tự quyết định phân vùng;
-  thẻ Hybrid luôn PENDING, số Hybrid thật chỉ được ghi nhận ở thẻ Full GPU nếu lần chạy GPU thực tế
-  phân vùng một phần. Chưa có số liệu chính thức trên máy thật; không dùng số trên emulator thay cho
-  máy thật.
+  thị "GPU — phân vùng chưa xác định", không dán nhãn khẳng định. **Hybrid chạy bằng cấu hình GPU**:
+  engine không có `Backend.HYBRID` và không ép được phân vùng (`max_delegated_partitions=1`), nên
+  nút "Chạy Hybrid" chạy đúng `Backend.GPU` rồi tự phân loại từ số probe (Hybrid thật / tương đương
+  Full GPU / UNKNOWN). Trên emulator Hybrid báo PENDING do GPU init fail, không có số. Chưa có số
+  liệu chính thức trên máy thật; không dùng số trên emulator thay cho máy thật.
 - **ABI của probe JNI:** `libgpu_partition_probe.so` chỉ đóng gói cho `arm64-v8a` + `x86_64`; thiết bị
   benchmark chính thức nên là **arm64** — ABI khác probe fail-closed về UNKNOWN (`partitionKnown =
   false`), app hiển thị "phân vùng chưa xác định" thay vì đoán.

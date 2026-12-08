@@ -91,11 +91,12 @@ fun BenchmarkScreen(
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            text = "Kiểm tra 3 kịch bản độc lập: Full GPU, Hybrid, CPU-only. Mỗi lần chạy " +
-                "dùng đúng quy trình của đồ án: khởi tạo engine một lần trước khi đo (init " +
-                "không cộng vào latency) → warm-up 5 lần → đo 50 lần → trung bình các lượt đo. " +
-                "Mỗi lượt đo là end-to-end ở mức app (tiền xử lý + inference + hậu xử lý " +
-                "trong engine).",
+            text = "Kiểm tra 3 kịch bản độc lập: Full GPU, Hybrid, CPU-only. Full GPU và Hybrid " +
+                "cùng chạy cấu hình GPU; Hybrid tự phân loại kết quả từ số probe (Hybrid thật / " +
+                "tương đương Full GPU / chưa xác định). Mỗi lần chạy dùng đúng quy trình của đồ " +
+                "án: khởi tạo engine một lần trước khi đo (init không cộng vào latency) → warm-up " +
+                "5 lần → đo 50 lần → trung bình các lượt đo. Mỗi lượt đo là end-to-end ở mức app " +
+                "(tiền xử lý + inference + hậu xử lý trong engine).",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -158,8 +159,8 @@ private fun ConfigCard(
                 enabled = !state.isRunning,
             )
             Text(
-                text = "Backend cố định theo từng kịch bản: Full GPU → GPU, CPU-only → CPU, " +
-                    "Hybrid → PENDING (không ép được chạy lai; GPU delegate tự quyết phân vùng).",
+                text = "Backend cố định theo từng kịch bản: Full GPU → GPU, Hybrid → GPU " +
+                    "(tự phân loại Hybrid/Full GPU từ số probe sau khi đo), CPU-only → CPU.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -239,8 +240,12 @@ private fun ScenarioCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "Backend yêu cầu: " +
-                    (scenario.requestedBackend?.name ?: "chưa có (engine không có backend Hybrid)"),
+                text = "Backend yêu cầu: ${scenario.requestedBackend.name}" +
+                    if (scenario == BenchmarkScenario.HYBRID) {
+                        " (kết quả tự phân loại Hybrid/Full GPU/UNKNOWN)"
+                    } else {
+                        ""
+                    },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -256,7 +261,6 @@ private fun ScenarioCard(
                 ) {
                     Text(
                         when {
-                            scenario == BenchmarkScenario.HYBRID -> "Không ép được (PENDING)"
                             isRunning -> "Đang chạy…"
                             scenarioState.status == ScenarioStatus.SUCCESS ->
                                 "Chạy lại ${scenario.label}"
@@ -302,8 +306,13 @@ private fun ScenarioCard(
             }
 
             when (scenarioState.status) {
-                ScenarioStatus.SUCCESS -> scenarioState.result?.let { result ->
-                    ResultDetails(result = result)
+                ScenarioStatus.SUCCESS -> {
+                    scenarioState.hybridResultNotice?.let { notice ->
+                        HybridConclusionNotice(notice = notice)
+                    }
+                    scenarioState.result?.let { result ->
+                        ResultDetails(result = result, scenario = scenario)
+                    }
                 }
 
                 ScenarioStatus.PENDING -> PendingNotice(
@@ -330,7 +339,7 @@ private fun ScenarioCard(
 }
 
 @Composable
-private fun ResultDetails(result: BenchmarkResultUi) {
+private fun ResultDetails(result: BenchmarkResultUi, scenario: BenchmarkScenario) {
     HorizontalDivider()
     Text(
         text = "Trung bình (ms): ${result.averageLabel}",
@@ -365,7 +374,11 @@ private fun ResultDetails(result: BenchmarkResultUi) {
     InfoRow("Backend thực tế", result.actualBackend.displayName())
     InfoRow("Nhãn phân vùng", result.partitionLabel)
     InfoRow("Phân vùng GPU/CPU", result.partitionDetailLabel)
-    if (result.actualBackend == RestorationEngine.Backend.GPU) {
+    // Thẻ Hybrid có dòng kết luận riêng (hybridResultNotice); các thẻ GPU khác giữ cảnh báo
+    // chung theo đúng nhãn phân vùng của engine.
+    if (result.actualBackend == RestorationEngine.Backend.GPU &&
+        scenario != BenchmarkScenario.HYBRID
+    ) {
         val notice = when {
             !result.partitionKnown ->
                 "Engine xác nhận GPU delegate khởi tạo thành công, nhưng probe native không " +
@@ -377,8 +390,8 @@ private fun ResultDetails(result: BenchmarkResultUi) {
                     "fullGpu=true)."
             else ->
                 "Engine xác nhận phân vùng lai: ${result.partitionDetailLabel}. Đây là số " +
-                    "Hybrid thật của lần chạy GPU này; thẻ Hybrid không chạy riêng vì không " +
-                    "ép được chạy lai."
+                    "Hybrid thật của lần chạy GPU này; thẻ Hybrid chạy cùng cấu hình GPU và tự " +
+                    "phân loại kết quả tương tự."
         }
         Surface(
             color = MaterialTheme.colorScheme.secondaryContainer,
@@ -408,6 +421,36 @@ private fun ResultDetails(result: BenchmarkResultUi) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+/**
+ * Dòng kết luận trung thực của thẻ Hybrid: chỉ dựa trên số probe của lần đo thật
+ * (Hybrid thật / tương đương Full GPU / chưa xác định / CPU fallback).
+ */
+@Composable
+private fun HybridConclusionNotice(notice: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "Kết luận Hybrid (từ số probe của lần đo này)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                text = notice,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
 }
 
 @Composable
