@@ -27,18 +27,110 @@ public final class RestorationEngine implements AutoCloseable {
         final String asset;
         Task(String asset) { this.asset = asset; }
     }
+    /**
+     * CPU, GPU or AUTO (try GPU, fall back to CPU).
+     *
+     * <p>There is deliberately no HYBRID value: LiteRT 1.4.2's Java GPU delegate can neither force
+     * nor limit graph partitions ({@code GpuDelegateFactory.Options} exposes no max-partitions
+     * setting). The engine's native probe measures the actual partition instead; callers classify
+     * a run from {@link Result#partitionKnown}/{@link Result#fullGpu} and the exact op counts,
+     * which stay UNKNOWN when the probe cannot measure.
+     */
     public enum Backend { CPU, GPU, AUTO }
     public static final class Result {
         public final Bitmap bitmap;
-        /** GPU means a delegate was requested successfully. Graph partitioning needs device logs. */
+        /**
+         * GPU means a delegate was requested successfully. The partition fields below then carry
+         * verified counts when the native probe succeeded, or stay UNKNOWN otherwise.
+         */
         public final Backend backend;
         public final String fallbackReason;
-        Result(Bitmap bitmap, Backend backend, String fallbackReason) {
+
+        /**
+         * Whether the partition fields below carry verified information for this result.
+         *
+         * <p>True for {@link Backend#CPU} results, including AUTO runs that fell back to CPU: the
+         * whole graph ran on CPU, so zero graph ops ran on the GPU delegate. {@link #totalOpCount}
+         * stays -1 because the total is not needed for CPU-only reporting. For
+         * {@link Backend#GPU} results this is true only when the native probe obtained the exact
+         * delegated-node count from LiteRT telemetry; if the probe could not run (for example the
+         * GPU delegate failed to initialize) the result stays UNKNOWN rather than guessed.
+         */
+        public final boolean partitionKnown;
+
+        /**
+         * True only when every graph op is verified to run on the GPU delegate.
+         *
+         * <p>This is {@code gpuOpCount == totalOpCount} from the native probe. It is false for CPU
+         * results and for GPU results whose partition is unknown.
+         */
+        public final boolean fullGpu;
+
+        /** Graph ops delegated to GPU: 0 for CPU results, -1 when unknown. */
+        public final int gpuOpCount;
+
+        /**
+         * Total graph op count: -1 when unknown. CPU results leave it unknown because the total is
+         * irrelevant for CPU-only reporting; GPU results fill it from the verified probe.
+         */
+        public final int totalOpCount;
+
+        /**
+         * {@code gpuOpCount / totalOpCount * 100}: 0 for CPU results, -1 when unknown.
+         */
+        public final float gpuPercentage;
+
+        Result(Bitmap bitmap, Backend backend, String fallbackReason, boolean partitionKnown,
+               boolean fullGpu, int gpuOpCount, int totalOpCount, float gpuPercentage) {
             this.bitmap = bitmap;
             this.backend = backend;
             this.fallbackReason = fallbackReason;
+            this.partitionKnown = partitionKnown;
+            this.fullGpu = fullGpu;
+            this.gpuOpCount = gpuOpCount;
+            this.totalOpCount = totalOpCount;
+            this.gpuPercentage = gpuPercentage;
+        }
+
+        /** A CPU run (explicit or AUTO fallback) executes the whole graph on CPU; GPU coverage is known to be 0. */
+        static Result cpu(Bitmap bitmap, String fallbackReason) {
+            return new Result(bitmap, Backend.CPU, fallbackReason, true, false, 0, -1, 0f);
+        }
+
+        /**
+         * A GPU run whose partition was measured by {@link GpuPartitionProbe}.
+         *
+         * <p>Missing or inconsistent probe data keeps the result UNKNOWN; verified data fills the
+         * partition fields exactly as measured.
+         */
+        static Result gpu(Bitmap bitmap, GpuPartitionProbe.PartitionInfo partition) {
+            if (partition == null || !partition.known) {
+                return new Result(bitmap, Backend.GPU, null, false, false, -1, -1, -1f);
+            }
+            int gpuOps = partition.gpuOpCount;
+            int totalOps = partition.totalOpCount;
+            if (totalOps <= 0 || gpuOps < 0 || gpuOps > totalOps) {
+                return new Result(bitmap, Backend.GPU, null, false, false, -1, -1, -1f);
+            }
+            return new Result(bitmap, Backend.GPU, null, true, gpuOps == totalOps, gpuOps, totalOps,
+                    100f * gpuOps / totalOps);
+        }
+
+        /** A GPU run whose partition could not be measured. */
+        static Result gpu(Bitmap bitmap) {
+            return gpu(bitmap, null);
         }
     }
+
+    /**
+     * Process-wide caching for the native partition probe. The probe creates a temporary GPU
+     * context, so it must run once per model/options pair and never concurrently with another
+     * probe. The lock also covers the cache write, which keeps the first engine construction on
+     * each thread serialized with respect to the others.
+     */
+    private static final Object PROBE_CACHE_LOCK = new Object();
+    private static String probeCacheKey;
+    private static GpuPartitionProbe.PartitionInfo probeCache;
 
     private final Context context;
     private final Thread owner;
@@ -48,6 +140,7 @@ public final class RestorationEngine implements AutoCloseable {
     private GpuDelegate gpuDelegate;
     private Backend backend;
     private String fallbackReason;
+    private GpuPartitionProbe.PartitionInfo partitionInfo;
     private int imageIndex;
     private int embeddingIndex;
     private boolean closed;
@@ -84,6 +177,7 @@ public final class RestorationEngine implements AutoCloseable {
 
     private void initialize(boolean gpu) {
         Interpreter.Options options = new Interpreter.Options().setNumThreads(4);
+        partitionInfo = null;
         if (gpu) {
             try (CompatibilityList compatibility = new CompatibilityList()) {
                 if (!compatibility.isDelegateSupportedOnThisDevice()) {
@@ -91,6 +185,12 @@ public final class RestorationEngine implements AutoCloseable {
                 }
                 GpuDelegate.Options gpuOptions = compatibility.getBestOptionsForThisDevice();
                 gpuOptions.setPrecisionLossAllowed(false);
+                // Measure the partition before this engine creates its own delegate/interpreter.
+                // The probe releases its temporary GPU context before returning; the static probe
+                // lock only serializes probes against one another. A live GPU delegate from another
+                // engine instance can still coexist (LiteRT handles multiple GPU contexts), which
+                // is fine: this probe runs first and only needs its own temporary context.
+                partitionInfo = probeGpuPartition();
                 gpuDelegate = new GpuDelegate(gpuOptions);
                 options.addDelegate(gpuDelegate);
             }
@@ -114,6 +214,31 @@ public final class RestorationEngine implements AutoCloseable {
             throw new IllegalArgumentException("Unexpected model input or output shape");
         }
         backend = gpu ? Backend.GPU : Backend.CPU;
+    }
+
+    /**
+     * Runs the native probe once per model/options pair and returns the cached result.
+     *
+     * <p>The probe resolves the LiteRT C API with dlopen and creates a GPU delegate with
+     * {@code TfLiteGpuDelegateV2Create(nullptr)}, i.e. {@code TfLiteGpuDelegateOptionsV2Default()}
+     * (max_delegated_partitions=1, quantized models allowed, is_precision_loss_allowed=true,
+     * FAST_SINGLE_ANSWER). The Java options above resolve to the same effective configuration: the
+     * Java-to-native bridge never writes is_precision_loss_allowed, so it keeps the default true;
+     * {@code setPrecisionLossAllowed(false)} only means the bridge does not override the inference
+     * preference to MIN_LATENCY/MIN_MEMORY_USAGE. Maintenance warning: if the engine ever calls
+     * {@code setPrecisionLossAllowed(true)}, the bridge starts overriding the priority and this
+     * probe must be updated to match.
+     */
+    private GpuPartitionProbe.PartitionInfo probeGpuPartition() {
+        String key = "instructir/instructir-7d-fp32.tflite:" + model.capacity() +
+                ":TfLiteGpuDelegateV2Default";
+        synchronized (PROBE_CACHE_LOCK) {
+            if (key.equals(probeCacheKey)) return probeCache;
+            GpuPartitionProbe.PartitionInfo info = GpuPartitionProbe.probe(model);
+            probeCacheKey = key;
+            probeCache = info;
+            return info;
+        }
     }
 
     public Result restore(Bitmap bitmap, Task task) throws IOException {
@@ -146,7 +271,8 @@ public final class RestorationEngine implements AutoCloseable {
         }
         Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         result.setPixels(pixels, 0, width, 0, 0, width, height);
-        return new Result(result, backend, fallbackReason);
+        return backend == Backend.CPU ? Result.cpu(result, fallbackReason)
+                : Result.gpu(result, partitionInfo);
     }
 
     float[] restoreFloat(float[] rgb, int width, int height, Task task) throws IOException {
@@ -240,4 +366,155 @@ public final class RestorationEngine implements AutoCloseable {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Close on the creation thread");
         if (!closed) { releaseRuntime(); closed = true; }
     }
+}
+
+/**
+ * Native probe that measures the exact GPU graph partition of the restoration model.
+ *
+ * <p>It resolves LiteRT's exported C API at runtime ({@code libtensorflowlite_jni.so} and
+ * {@code libtensorflowlite_gpu_jni.so}), creates a GPU delegate with the same configuration as
+ * {@link RestorationEngine}'s Java delegate, and reads the number of nodes delegated from the
+ * {@code GpuDelegate::DelegatePrepare} telemetry setting. The runtime error reporter is used as a
+ * cross-check when the delegate reports unsupported ops. Every failure path returns UNKNOWN; the
+ * probe never guesses and never crashes when the native libraries or symbols are unavailable.
+ *
+ * <p>ABI note: {@code libgpu_partition_probe.so} is only packaged for {@code arm64-v8a} and
+ * {@code x86_64}. On any other ABI {@code System.loadLibrary} fails and the probe fails closed to
+ * UNKNOWN, so the official benchmark device should be arm64.
+ *
+ * <p>This class is declared in RestorationEngine.java, as a package-private top-level class, so
+ * that the host JVM harness (android/tests/run_host_engine_test.sh), which compiles only
+ * RestorationEngine.java and PatchProcessor.java, can resolve it. Its binary name is still
+ * {@code vn.tv1.restoration.GpuPartitionProbe}.
+ */
+final class GpuPartitionProbe {
+    /** Status values returned by nativeProbe; keep in sync with gpu_partition_probe.cpp. */
+    private static final int STATUS_TELEMETRY = 0;
+    private static final int STATUS_TELEMETRY_REPORTER = 1;
+    private static final int STATUS_LIBRARY_LOAD_FAILED = 2;
+    private static final int STATUS_SYMBOL_MISSING = 3;
+    private static final int STATUS_MODEL_CREATE_FAILED = 4;
+    private static final int STATUS_GPU_DELEGATE_CREATE_FAILED = 5;
+    private static final int STATUS_INTERPRETER_CREATE_FAILED = 6;
+    private static final int STATUS_TELEMETRY_MISSING = 7;
+    private static final int STATUS_INCONSISTENT_COUNTS = 8;
+    private static final int STATUS_BAD_MODEL_BUFFER = 9;
+    private static final int STATUS_INTERNAL_ERROR = 10;
+
+    /** Exact operator count of the packaged model, verified by tools/count_tflite_ops.py. */
+    static final int TOTAL_OP_COUNT = 1387;
+
+    private static final boolean NATIVE_AVAILABLE;
+
+    static {
+        boolean available;
+        try {
+            System.loadLibrary("gpu_partition_probe");
+            available = true;
+        } catch (Throwable error) {
+            // Host JVM tests and ABI-filtered devices do not package the probe. The engine then
+            // keeps reporting UNKNOWN, exactly as before the probe existed.
+            available = false;
+        }
+        NATIVE_AVAILABLE = available;
+    }
+
+    /** Result of one probe. Immutable and safe to share between engines. */
+    static final class PartitionInfo {
+        final boolean known;
+        final int gpuOpCount;
+        final int totalOpCount;
+        final boolean fullGpu;
+        /** Source of the numbers, for example "telemetry+reporter", or "UNKNOWN:<reason>". */
+        final String method;
+
+        private PartitionInfo(boolean known, int gpuOpCount, int totalOpCount, boolean fullGpu,
+                              String method) {
+            this.known = known;
+            this.gpuOpCount = gpuOpCount;
+            this.totalOpCount = totalOpCount;
+            this.fullGpu = fullGpu;
+            this.method = method;
+        }
+
+        static PartitionInfo unknown(String method) {
+            return new PartitionInfo(false, -1, -1, false, method);
+        }
+
+        static PartitionInfo verified(int gpuOpCount, int totalOpCount, String method) {
+            if (totalOpCount <= 0 || gpuOpCount < 0 || gpuOpCount > totalOpCount) {
+                return unknown("UNKNOWN:inconsistent_counts");
+            }
+            return new PartitionInfo(true, gpuOpCount, totalOpCount, gpuOpCount == totalOpCount,
+                    method);
+        }
+    }
+
+    private GpuPartitionProbe() {}
+
+    /**
+     * Measures {@code model}. The buffer is the engine's mapped model and is not copied or
+     * modified; the caller must keep it alive for the duration of the call.
+     */
+    static PartitionInfo probe(ByteBuffer model) {
+        if (!NATIVE_AVAILABLE) return PartitionInfo.unknown("UNKNOWN:native_unavailable");
+        if (model == null || !model.isDirect()) {
+            return PartitionInfo.unknown("UNKNOWN:bad_model_buffer");
+        }
+
+        final int[] raw;
+        try {
+            raw = nativeProbe(model);
+        } catch (Throwable error) {
+            return PartitionInfo.unknown("UNKNOWN:probe_error");
+        }
+        if (raw == null || raw.length != 7) return PartitionInfo.unknown("UNKNOWN:probe_error");
+
+        final int status = raw[0];
+        final int gpuOps = raw[1];
+        final int totalOps = raw[2];
+        final int reporterGpu = raw[3];
+        final int reporterCpu = raw[4];
+        final boolean telemetrySeen = raw[5] != 0;
+        final boolean reporterSeen = raw[6] != 0;
+
+        switch (status) {
+            case STATUS_TELEMETRY:
+            case STATUS_TELEMETRY_REPORTER:
+                if (!telemetrySeen) return PartitionInfo.unknown("UNKNOWN:telemetry_missing");
+                if (totalOps != TOTAL_OP_COUNT ||
+                        (reporterSeen && (reporterGpu != gpuOps ||
+                                (long) reporterGpu + reporterCpu != totalOps))) {
+                    return PartitionInfo.unknown("UNKNOWN:inconsistent_counts");
+                }
+                return PartitionInfo.verified(gpuOps, totalOps,
+                        status == STATUS_TELEMETRY_REPORTER ? "telemetry+reporter" : "telemetry");
+            case STATUS_LIBRARY_LOAD_FAILED:
+                return PartitionInfo.unknown("UNKNOWN:library_load_failed");
+            case STATUS_SYMBOL_MISSING:
+                return PartitionInfo.unknown("UNKNOWN:symbol_missing");
+            case STATUS_MODEL_CREATE_FAILED:
+                return PartitionInfo.unknown("UNKNOWN:model_create_failed");
+            case STATUS_GPU_DELEGATE_CREATE_FAILED:
+                return PartitionInfo.unknown("UNKNOWN:gpu_delegate_create_failed");
+            case STATUS_INTERPRETER_CREATE_FAILED:
+                return PartitionInfo.unknown("UNKNOWN:interpreter_create_failed");
+            case STATUS_TELEMETRY_MISSING:
+                return PartitionInfo.unknown("UNKNOWN:telemetry_missing");
+            case STATUS_INCONSISTENT_COUNTS:
+                return PartitionInfo.unknown("UNKNOWN:inconsistent_counts");
+            case STATUS_BAD_MODEL_BUFFER:
+                return PartitionInfo.unknown("UNKNOWN:bad_model_buffer");
+            case STATUS_INTERNAL_ERROR:
+                return PartitionInfo.unknown("UNKNOWN:internal_error");
+            default:
+                return PartitionInfo.unknown("UNKNOWN:native_status_" + status);
+        }
+    }
+
+    /**
+     * Returns {status, gpuOpCount, totalOpCount, reporterGpu, reporterCpu, telemetrySeen,
+     * reporterSeen}. All values are integers so the native side needs no object allocation.
+     */
+    private static native int[] nativeProbe(ByteBuffer model);
 }
