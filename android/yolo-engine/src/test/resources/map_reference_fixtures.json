@@ -1,0 +1,448 @@
+{
+  "scenarios": [
+    {
+      "name": "perfect_match",
+      "samples": [
+        {
+          "id": "s1",
+          "degradation": "denoising",
+          "width": 64,
+          "height": 64,
+          "gt": [
+            {
+              "class_id": 0,
+              "box": [
+                4,
+                4,
+                24,
+                24
+              ],
+              "mask_rect": [
+                4,
+                4,
+                24,
+                24
+              ]
+            },
+            {
+              "class_id": 2,
+              "box": [
+                30,
+                30,
+                56,
+                56
+              ],
+              "mask_rect": [
+                30,
+                30,
+                56,
+                56
+              ]
+            }
+          ],
+          "pred": [
+            {
+              "class_id": 0,
+              "confidence": 0.95,
+              "box": [
+                4,
+                4,
+                24,
+                24
+              ],
+              "mask_rect": [
+                4,
+                4,
+                24,
+                24
+              ]
+            },
+            {
+              "class_id": 2,
+              "confidence": 0.88,
+              "box": [
+                30,
+                30,
+                56,
+                56
+              ],
+              "mask_rect": [
+                30,
+                30,
+                56,
+                56
+              ]
+            }
+          ]
+        }
+      ],
+      "expected_box": {
+        "map50": 1.0,
+        "map50_95": 1.0
+      },
+      "expected_mask": {
+        "map50": 1.0,
+        "map50_95": 1.0
+      }
+    },
+    {
+      "name": "empty_predictions",
+      "samples": [
+        {
+          "id": "s1",
+          "degradation": "dehazing",
+          "width": 64,
+          "height": 64,
+          "gt": [
+            {
+              "class_id": 0,
+              "box": [
+                10,
+                10,
+                30,
+                30
+              ],
+              "mask_rect": [
+                10,
+                10,
+                30,
+                30
+              ]
+            }
+          ],
+          "pred": []
+        }
+      ],
+      "expected_box": {
+        "map50": 0.0,
+        "map50_95": 0.0
+      },
+      "expected_mask": {
+        "map50": 0.0,
+        "map50_95": 0.0
+      }
+    },
+    {
+      "name": "duplicate_detection_penalty",
+      "samples": [
+        {
+          "id": "s1",
+          "degradation": "deraining",
+          "width": 64,
+          "height": 64,
+          "gt": [
+            {
+              "class_id": 0,
+              "box": [
+                10,
+                10,
+                30,
+                30
+              ],
+              "mask_rect": [
+                10,
+                10,
+                30,
+                30
+              ]
+            },
+            {
+              "class_id": 0,
+              "box": [
+                36,
+                36,
+                56,
+                56
+              ],
+              "mask_rect": [
+                36,
+                36,
+                56,
+                56
+              ]
+            }
+          ],
+          "pred": [
+            {
+              "class_id": 0,
+              "confidence": 0.95,
+              "box": [
+                10,
+                10,
+                30,
+                30
+              ],
+              "mask_rect": [
+                10,
+                10,
+                30,
+                30
+              ]
+            },
+            {
+              "class_id": 0,
+              "confidence": 0.9,
+              "box": [
+                10,
+                10,
+                30,
+                30
+              ],
+              "mask_rect": [
+                10,
+                10,
+                30,
+                30
+              ]
+            },
+            {
+              "class_id": 0,
+              "confidence": 0.7,
+              "box": [
+                36,
+                36,
+                56,
+                56
+              ],
+              "mask_rect": [
+                36,
+                36,
+                56,
+                56
+              ]
+            }
+          ]
+        }
+      ],
+      "expected_box": {
+        "map50": 0.834983,
+        "map50_95": 0.834983
+      },
+      "expected_mask": {
+        "map50": 0.834983,
+        "map50_95": 0.834983
+      }
+    },
+    {
+      "name": "multi_threshold_iou_sensitivity",
+      "samples": [
+        {
+          "id": "s1",
+          "degradation": "deblurring",
+          "width": 100,
+          "height": 100,
+          "gt": [
+            {
+              "class_id": 0,
+              "box": [
+                10,
+                10,
+                30,
+                30
+              ],
+              "mask_rect": [
+                10,
+                10,
+                30,
+                30
+              ]
+            },
+            {
+              "class_id": 1,
+              "box": [
+                50,
+                50,
+                70,
+                70
+              ],
+              "mask_rect": [
+                50,
+                50,
+                70,
+                70
+              ]
+            }
+          ],
+          "pred": [
+            {
+              "class_id": 0,
+              "confidence": 0.92,
+              "box": [
+                14,
+                10,
+                34,
+                30
+              ],
+              "mask_rect": [
+                14,
+                10,
+                34,
+                30
+              ]
+            },
+            {
+              "class_id": 1,
+              "confidence": 0.85,
+              "box": [
+                52,
+                50,
+                72,
+                70
+              ],
+              "mask_rect": [
+                52,
+                50,
+                72,
+                70
+              ]
+            }
+          ]
+        },
+        {
+          "id": "s2",
+          "degradation": "low_light",
+          "width": 100,
+          "height": 100,
+          "gt": [
+            {
+              "class_id": 0,
+              "box": [
+                20,
+                20,
+                40,
+                40
+              ],
+              "mask_rect": [
+                20,
+                20,
+                40,
+                40
+              ]
+            }
+          ],
+          "pred": [
+            {
+              "class_id": 0,
+              "confidence": 0.8,
+              "box": [
+                30,
+                20,
+                50,
+                40
+              ],
+              "mask_rect": [
+                30,
+                20,
+                50,
+                40
+              ]
+            }
+          ]
+        }
+      ],
+      "expected_box": {
+        "map50": 0.752475,
+        "map50_95": 0.45099
+      },
+      "expected_mask": {
+        "map50": 0.752475,
+        "map50_95": 0.45099
+      }
+    },
+    {
+      "name": "box_vs_mask_divergence",
+      "samples": [
+        {
+          "id": "s1",
+          "degradation": "denoising",
+          "width": 64,
+          "height": 64,
+          "gt": [
+            {
+              "class_id": 0,
+              "box": [
+                10,
+                10,
+                50,
+                50
+              ],
+              "mask_rect": [
+                10,
+                10,
+                30,
+                50
+              ]
+            }
+          ],
+          "pred": [
+            {
+              "class_id": 0,
+              "confidence": 0.95,
+              "box": [
+                10,
+                10,
+                50,
+                50
+              ],
+              "mask_rect": [
+                30,
+                10,
+                50,
+                50
+              ]
+            }
+          ]
+        },
+        {
+          "id": "s2",
+          "degradation": "dehazing",
+          "width": 64,
+          "height": 64,
+          "gt": [
+            {
+              "class_id": 0,
+              "box": [
+                10,
+                10,
+                50,
+                50
+              ],
+              "mask_rect": [
+                10,
+                10,
+                40,
+                40
+              ]
+            }
+          ],
+          "pred": [
+            {
+              "class_id": 0,
+              "confidence": 0.9,
+              "box": [
+                10,
+                10,
+                50,
+                50
+              ],
+              "mask_rect": [
+                16,
+                10,
+                46,
+                40
+              ]
+            }
+          ]
+        }
+      ],
+      "expected_box": {
+        "map50": 1.0,
+        "map50_95": 1.0
+      },
+      "expected_mask": {
+        "map50": 0.252475,
+        "map50_95": 0.10099
+      }
+    }
+  ]
+}

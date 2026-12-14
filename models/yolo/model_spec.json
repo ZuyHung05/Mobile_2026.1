@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "labels_file": "models/yolo/coco_labels.txt",
+  "labels_asset_path": "yolo/coco_labels.txt",
+  "num_classes": 80,
+  "default_thresholds": {
+    "conf_threshold": 0.25,
+    "iou_threshold": 0.45,
+    "mask_threshold": 0.5,
+    "max_detections": 100
+  },
+  "export_environment": {
+    "python": "3.12.14",
+    "ultralytics": "8.3.253",
+    "tensorflow": "2.19.1"
+  },
+  "models": {
+    "detection": {
+      "name": "YOLOv8n",
+      "weights_file": "yolov8n.pt",
+      "source_url": "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt",
+      "tflite_file": "models/yolo/yolov8n-fp32.tflite",
+      "asset_path": "yolo/yolov8n-fp32.tflite",
+      "file_size_bytes": 12865539,
+      "sha256": "bc1e929e18d137fe9f0091a82aef9bf4c0126a60d5713b295b0ff6745fa00fae",
+      "input_size": 640,
+      "input_layout": "NHWC",
+      "input_range": [
+        0.0,
+        1.0
+      ],
+      "letterbox_pad_value": 114,
+      "num_classes": 80,
+      "inputs": [
+        {
+          "index": 0,
+          "name": "images",
+          "shape": [
+            1,
+            640,
+            640,
+            3
+          ],
+          "dtype": "float32"
+        }
+      ],
+      "outputs": [
+        {
+          "index": 407,
+          "name": "Identity",
+          "shape": [
+            1,
+            84,
+            8400
+          ],
+          "dtype": "float32"
+        }
+      ],
+      "box_coord_scale": "normalized_0_1"
+    },
+    "segmentation": {
+      "name": "YOLOv8n-seg",
+      "weights_file": "yolov8n-seg.pt",
+      "source_url": "https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n-seg.pt",
+      "tflite_file": "models/yolo/yolov8n-seg-fp32.tflite",
+      "asset_path": "yolo/yolov8n-seg-fp32.tflite",
+      "file_size_bytes": 13884283,
+      "sha256": "7ad83e4bb962d85eddaa54d5fdfdf401b677b292330d919c7483c0d522fe9338",
+      "input_size": 640,
+      "input_layout": "NHWC",
+      "input_range": [
+        0.0,
+        1.0
+      ],
+      "letterbox_pad_value": 114,
+      "num_classes": 80,
+      "inputs": [
+        {
+          "index": 0,
+          "name": "images",
+          "shape": [
+            1,
+            640,
+            640,
+            3
+          ],
+          "dtype": "float32"
+        }
+      ],
+      "outputs": [
+        {
+          "index": 475,
+          "name": "Identity",
+          "shape": [
+            1,
+            116,
+            8400
+          ],
+          "dtype": "float32"
+        },
+        {
+          "index": 345,
+          "name": "Identity_1",
+          "shape": [
+            1,
+            160,
+            160,
+            32
+          ],
+          "dtype": "float32"
+        }
+      ],
+      "box_coord_scale": "normalized_0_1"
+    }
+  }
+}

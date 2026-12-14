@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer ring -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z"
+        android:strokeColor="#66FFFFFF"
+        android:strokeWidth="3" />
+
+    <!-- Four-point sparkle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,30 L59.5,48.5 L78,54 L59.5,59.5 L54,78 L48.5,59.5 L30,54 L48.5,48.5 Z" />
+
+    <!-- Small highlight dot -->
+    <path
+        android:fillColor="#CCFFFFFF"
+        android:pathData="M70,36 A3,3 0 1,1 69.99,36 Z" />
+</vector>

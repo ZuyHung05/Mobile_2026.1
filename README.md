@@ -24,6 +24,8 @@ Trước khi build, đặt model tại `models/restoration/instructir-7d-fp32.tf
 7f297f67777522781cccfc0676e3c2801ee6b6863604cf73d06bb2bd22a367b4
 ```
 
+Để tạo biến thể GPU cho model bàn giao ở trên, chạy `python tools/restoration/rewrite_gpu_model.py models/restoration/instructir-7d-fp32.tflite models/restoration/instructir-7d-gpu-nhwc.tflite` trong môi trường có TensorFlow, NumPy và FlatBuffers. Gradle ưu tiên biến thể GPU nếu có; model gốc không bị ghi đè. Script thay bốn chuỗi đổi layout của bộ giải mã bằng `DEPTH_TO_SPACE` và thay `MEAN` theo kênh bằng tích chập `1×1` với trọng số `1/C`. Các phép `MEAN` theo chiều cao và chiều rộng được giữ nguyên. Model vẫn dùng FP32 và cùng kích thước đầu vào.
+
 Năm embedding trong `models/restoration/embeddings/` được Gradle đóng gói cùng model. Với macOS, kiểm tra checksum bằng `shasum -a 256 models/restoration/instructir-7d-fp32.tflite`.
 
 Quy tắc `*.tflite` trong `.gitignore` chỉ chặn Git thêm model chưa được theo dõi; không xóa file và không chặn Gradle đọc model trên máy. Vì vậy `git pull` không cung cấp model. Nếu nhận gói `restoration-model-handoff.zip`, giải nén tại thư mục gốc repository bằng `unzip -o restoration-model-handoff.zip`, rồi kiểm tra SHA-256 ở trên trước khi build. Gói chứa model tại đúng đường dẫn `models/restoration/instructir-7d-fp32.tflite`.
