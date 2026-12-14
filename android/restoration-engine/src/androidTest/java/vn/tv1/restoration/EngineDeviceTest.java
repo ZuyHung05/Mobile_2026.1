@@ -208,7 +208,7 @@ public final class EngineDeviceTest {
     private static void assertGpuPartition(RestorationEngine.Result result) {
         if (result.partitionKnown) {
             assertTrue(result.gpuOpCount >= 0);
-            assertEquals(1387, result.totalOpCount);
+            assertTrue(result.totalOpCount > 0);
             assertTrue(result.gpuOpCount <= result.totalOpCount);
             assertEquals(result.gpuOpCount == result.totalOpCount, result.fullGpu);
             assertEquals(100f * result.gpuOpCount / result.totalOpCount,

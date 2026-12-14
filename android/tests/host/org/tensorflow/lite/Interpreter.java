@@ -5,16 +5,20 @@ import org.tensorflow.lite.gpu.GpuDelegate;
 public class Interpreter implements AutoCloseable {
     public static boolean failGpuOnSecondPatch;
     public static boolean failCpuOnInit;
+    public static boolean invalidDefaultGpuOutput;
     public static int cpuCalls;
     public static int gpuCalls;
     public static class Options {
         boolean gpu;
         public Options setNumThreads(int count) { return this; }
-        public Options addDelegate(GpuDelegate delegate) { gpu = true; return this; }
+        boolean openGl;
+        public Options addDelegate(GpuDelegate delegate) { gpu = true; openGl = delegate.openGl; return this; }
     }
     private final boolean gpu;
+    private final boolean openGl;
     public Interpreter(ByteBuffer model, Options options) {
         gpu = options.gpu;
+        openGl = options.openGl;
         if (!gpu && failCpuOnInit) throw new IllegalStateException("injected CPU initialization failure");
     }
     public void allocateTensors() {}
@@ -29,7 +33,9 @@ public class Interpreter implements AutoCloseable {
         } else cpuCalls++;
         ByteBuffer source = (ByteBuffer) inputs[0];
         ByteBuffer destination = (ByteBuffer) outputs.get(0);
-        for (int i = 0; i < 256 * 256 * 3; i++) destination.putFloat(gpu ? 0 : source.getFloat());
+        for (int i = 0; i < 256 * 256 * 3; i++) {
+            destination.putFloat(gpu && !openGl ? (invalidDefaultGpuOutput ? Float.NaN : 0f) : source.getFloat());
+        }
     }
     public void close() {}
 }

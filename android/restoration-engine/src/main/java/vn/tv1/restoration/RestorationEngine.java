@@ -144,6 +144,11 @@ public final class RestorationEngine implements AutoCloseable {
     private int imageIndex;
     private int embeddingIndex;
     private boolean closed;
+    private boolean triedOpenGl;
+
+    private static final class InvalidModelOutput extends IllegalStateException {
+        InvalidModelOutput() { super("Non-finite model output"); }
+    }
 
     public RestorationEngine(Context context, Backend requested) throws IOException {
         if (context == null || requested == null) throw new IllegalArgumentException("Context and backend are required");
@@ -185,12 +190,12 @@ public final class RestorationEngine implements AutoCloseable {
                 }
                 GpuDelegate.Options gpuOptions = compatibility.getBestOptionsForThisDevice();
                 gpuOptions.setPrecisionLossAllowed(false);
-                // Measure the partition before this engine creates its own delegate/interpreter.
-                // The probe releases its temporary GPU context before returning; the static probe
-                // lock only serializes probes against one another. A live GPU delegate from another
-                // engine instance can still coexist (LiteRT handles multiple GPU contexts), which
-                // is fine: this probe runs first and only needs its own temporary context.
-                partitionInfo = probeGpuPartition();
+                if (triedOpenGl) {
+                    // The default delegate probe does not describe a forced OpenGL retry.
+                    gpuOptions.setForceBackend(GpuDelegate.Options.GpuBackend.OPENGL);
+                } else {
+                    partitionInfo = probeGpuPartition();
+                }
                 gpuDelegate = new GpuDelegate(gpuOptions);
                 options.addDelegate(gpuDelegate);
             }
@@ -242,6 +247,11 @@ public final class RestorationEngine implements AutoCloseable {
     }
 
     public Result restore(Bitmap bitmap, Task task) throws IOException {
+        return restore(bitmap, task, () -> {});
+    }
+
+    /** The checkpoint may throw CancellationException to stop between inference calls. */
+    public Result restore(Bitmap bitmap, Task task, Runnable checkpoint) throws IOException {
         checkThread();
         if (bitmap == null || task == null || bitmap.isRecycled()) throw new IllegalArgumentException("Valid bitmap and task required");
         int width = bitmap.getWidth(), height = bitmap.getHeight();
@@ -262,7 +272,8 @@ public final class RestorationEngine implements AutoCloseable {
             rgb[i * 3 + 1] = ((pixels[i] >>> 8) & 255) / 255f;
             rgb[i * 3 + 2] = (pixels[i] & 255) / 255f;
         }
-        float[] restored = restoreFloat(rgb, width, height, task);
+        float[] restored = restoreFloat(rgb, width, height, task, checkpoint);
+        checkpoint.run();
         for (int i = 0; i < pixels.length; i++) {
             int red = quantize(restored[i * 3]);
             int green = quantize(restored[i * 3 + 1]);
@@ -276,6 +287,10 @@ public final class RestorationEngine implements AutoCloseable {
     }
 
     float[] restoreFloat(float[] rgb, int width, int height, Task task) throws IOException {
+        return restoreFloat(rgb, width, height, task, () -> {});
+    }
+
+    private float[] restoreFloat(float[] rgb, int width, int height, Task task, Runnable checkpoint) throws IOException {
         checkThread();
         byte[] embedding = readAsset("instructir/" + task.asset + ".bin");
         if (embedding.length != 256 * Float.BYTES) throw new IOException("Invalid embedding length");
@@ -284,11 +299,31 @@ public final class RestorationEngine implements AutoCloseable {
             if (!Float.isFinite(values.getFloat())) throw new IOException("Embedding contains a non-finite value");
         }
         try {
-            return process(rgb, width, height, embedding);
+            return process(rgb, width, height, embedding, checkpoint);
         } catch (RuntimeException error) {
-            if (requested != Backend.AUTO || backend != Backend.GPU) throw error;
+            if (error instanceof java.util.concurrent.CancellationException || backend != Backend.GPU) throw error;
+            Throwable gpuError = error;
+            if (error instanceof InvalidModelOutput && !triedOpenGl) {
+                checkpoint.run();
+                releaseRuntime();
+                triedOpenGl = true;
+                try {
+                    initialize(true);
+                    return process(rgb, width, height, embedding, checkpoint);
+                } catch (RuntimeException | LinkageError retryError) {
+                    if (retryError instanceof java.util.concurrent.CancellationException) throw retryError;
+                    retryError.addSuppressed(error);
+                    gpuError = retryError;
+                    if (requested == Backend.GPU) {
+                        releaseRuntime();
+                        closed = true;
+                        throw retryError;
+                    }
+                }
+            }
+            if (requested != Backend.AUTO) throw error;
             releaseRuntime();
-            fallbackReason = "GPU inference failed: " + error;
+            fallbackReason = "GPU inference failed: " + gpuError;
             try {
                 initialize(false);
             } catch (RuntimeException | LinkageError cpuError) {
@@ -296,17 +331,18 @@ public final class RestorationEngine implements AutoCloseable {
                 closed = true;
                 throw cpuError;
             }
-            return process(rgb, width, height, embedding);
+            return process(rgb, width, height, embedding, checkpoint);
         }
     }
 
-    private float[] process(float[] rgb, int width, int height, byte[] embeddingBytes) {
+    private float[] process(float[] rgb, int width, int height, byte[] embeddingBytes, Runnable checkpoint) {
         ByteBuffer imageBuffer = ByteBuffer.allocateDirect(256 * 256 * 3 * Float.BYTES).order(ByteOrder.nativeOrder());
         ByteBuffer embeddingBuffer = ByteBuffer.allocateDirect(256 * Float.BYTES).order(ByteOrder.nativeOrder());
         ByteBuffer rawEmbedding = ByteBuffer.wrap(embeddingBytes).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i < 256; i++) embeddingBuffer.putFloat(rawEmbedding.getFloat());
         ByteBuffer outputBuffer = ByteBuffer.allocateDirect(256 * 256 * 3 * Float.BYTES).order(ByteOrder.nativeOrder());
         return PatchProcessor.restore(rgb, width, height, (input, output) -> {
+            checkpoint.run();
             imageBuffer.rewind();
             for (float value : input) imageBuffer.putFloat(value);
             imageBuffer.rewind();
@@ -321,7 +357,7 @@ public final class RestorationEngine implements AutoCloseable {
             outputBuffer.rewind();
             for (int i = 0; i < output.length; i++) {
                 output[i] = outputBuffer.getFloat();
-                if (!Float.isFinite(output[i])) throw new IllegalStateException("Non-finite model output");
+                if (!Float.isFinite(output[i])) throw new InvalidModelOutput();
             }
         });
     }
@@ -401,8 +437,32 @@ final class GpuPartitionProbe {
     private static final int STATUS_BAD_MODEL_BUFFER = 9;
     private static final int STATUS_INTERNAL_ERROR = 10;
 
-    /** Exact operator count of the packaged model, verified by tools/count_tflite_ops.py. */
-    static final int TOTAL_OP_COUNT = 1387;
+    // Read only Model.subgraphs[0].operators from the bundled TFL3 asset, as in count_tflite_ops.py.
+    static int operatorCount(ByteBuffer model) {
+        ByteBuffer data = model.slice().order(ByteOrder.LITTLE_ENDIAN);
+        try {
+            if (data.getInt(4) != 0x334c4654) return -1; // TFL3
+            int graphs = vector(data, data.getInt(0), 2);
+            if (data.getInt(graphs) != 1) return -1;
+            int first = Math.addExact(graphs, 4);
+            int graph = Math.addExact(first, data.getInt(first));
+            int operators = vector(data, graph, 3);
+            int count = data.getInt(operators);
+            return count > 0 && count <= (data.limit() - operators - 4) / 4 ? count : -1;
+        } catch (IndexOutOfBoundsException | ArithmeticException error) {
+            return -1;
+        }
+    }
+
+    private static int vector(ByteBuffer data, int table, int field) {
+        int vtable = Math.subtractExact(table, data.getInt(table));
+        int slot = 4 + 2 * field;
+        if (Short.toUnsignedInt(data.getShort(vtable)) < slot + 2) throw new IndexOutOfBoundsException();
+        int offset = Short.toUnsignedInt(data.getShort(Math.addExact(vtable, slot)));
+        if (offset == 0) throw new IndexOutOfBoundsException();
+        int address = Math.addExact(table, offset);
+        return Math.addExact(address, data.getInt(address));
+    }
 
     private static final boolean NATIVE_AVAILABLE;
 
@@ -442,7 +502,7 @@ final class GpuPartitionProbe {
         }
 
         static PartitionInfo verified(int gpuOpCount, int totalOpCount, String method) {
-            if (totalOpCount <= 0 || gpuOpCount < 0 || gpuOpCount > totalOpCount) {
+            if (totalOpCount <= 0 || gpuOpCount <= 0 || gpuOpCount > totalOpCount) {
                 return unknown("UNKNOWN:inconsistent_counts");
             }
             return new PartitionInfo(true, gpuOpCount, totalOpCount, gpuOpCount == totalOpCount,
@@ -462,9 +522,11 @@ final class GpuPartitionProbe {
             return PartitionInfo.unknown("UNKNOWN:bad_model_buffer");
         }
 
+        int expectedOps = operatorCount(model);
+        if (expectedOps <= 0) return PartitionInfo.unknown("UNKNOWN:bad_model_buffer");
         final int[] raw;
         try {
-            raw = nativeProbe(model);
+            raw = nativeProbe(model, expectedOps);
         } catch (Throwable error) {
             return PartitionInfo.unknown("UNKNOWN:probe_error");
         }
@@ -482,7 +544,7 @@ final class GpuPartitionProbe {
             case STATUS_TELEMETRY:
             case STATUS_TELEMETRY_REPORTER:
                 if (!telemetrySeen) return PartitionInfo.unknown("UNKNOWN:telemetry_missing");
-                if (totalOps != TOTAL_OP_COUNT ||
+                if (totalOps != expectedOps ||
                         (reporterSeen && (reporterGpu != gpuOps ||
                                 (long) reporterGpu + reporterCpu != totalOps))) {
                     return PartitionInfo.unknown("UNKNOWN:inconsistent_counts");
@@ -516,5 +578,5 @@ final class GpuPartitionProbe {
      * Returns {status, gpuOpCount, totalOpCount, reporterGpu, reporterCpu, telemetrySeen,
      * reporterSeen}. All values are integers so the native side needs no object allocation.
      */
-    private static native int[] nativeProbe(ByteBuffer model);
+    private static native int[] nativeProbe(ByteBuffer model, int expectedOps);
 }

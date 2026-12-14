@@ -20,10 +20,8 @@
  *      "GpuDelegate::DelegatePrepare" telemetry (exact number of original nodes delegated) and,
  *      when some nodes are unsupported, an error message containing the runtime total.
  *
- * The total graph op count is a build-time constant, verified against the packaged flatbuffer with
- * tools/count_tflite_ops.py (see kTotalOpCount below). When the runtime error message is present it
- * is cross-checked against both the telemetry count and the constant; any disagreement fails closed
- * with UNKNOWN instead of reporting a guessed partition.
+ * Java reads the main graph operator count from this model buffer. When the runtime reporter
+ * supplies counts we cross-check them against both the model and the delegated-node telemetry.
  */
 
 #include <dlfcn.h>
@@ -50,11 +48,6 @@ constexpr int kStatusTelemetryMissing = 7;
 constexpr int kStatusInconsistentCounts = 8;
 constexpr int kStatusBadModelBuffer = 9;
 constexpr int kStatusInternalError = 10;
-
-// Exact operator count of subgraph 0 of models/restoration/instructir-7d-fp32.tflite.
-// Verify with: python3 android/restoration-engine/tools/count_tflite_ops.py \
-//                    models/restoration/instructir-7d-fp32.tflite
-constexpr size_t kTotalOpCount = 1387;
 
 constexpr const char* kGpuPrepareSetting = "GpuDelegate::DelegatePrepare";
 
@@ -285,7 +278,8 @@ struct ProbeOutcome {
   bool reporter_seen = false;
 };
 
-ProbeOutcome RunProbe(const Symbols& symbols, const uint8_t* model_data, size_t model_size) {
+ProbeOutcome RunProbe(const Symbols& symbols, const uint8_t* model_data, size_t model_size,
+                      size_t total_ops) {
   ProbeOutcome outcome;
 
   TfLiteModel* model = symbols.model_create(model_data, model_size);
@@ -349,18 +343,18 @@ ProbeOutcome RunProbe(const Symbols& symbols, const uint8_t* model_data, size_t 
     outcome.status = kStatusTelemetryMissing;
     return outcome;
   }
-  if (state.gpu_nodes > kTotalOpCount) {
+  if (state.gpu_nodes > total_ops) {
     outcome.status = kStatusInconsistentCounts;
     return outcome;
   }
   if (state.reporter_seen &&
       (state.reporter_gpu != state.gpu_nodes ||
-       state.reporter_gpu + state.reporter_cpu != kTotalOpCount)) {
+       state.reporter_gpu + state.reporter_cpu != total_ops)) {
     outcome.status = kStatusInconsistentCounts;
     return outcome;
   }
 
-  outcome.total_nodes = kTotalOpCount;
+  outcome.total_nodes = total_ops;
   outcome.status = state.reporter_seen ? kStatusTelemetryReporter : kStatusTelemetry;
   return outcome;
 }
@@ -397,7 +391,7 @@ jint ToJint(size_t value) {
 
 extern "C" JNIEXPORT jintArray JNICALL
 Java_vn_tv1_restoration_GpuPartitionProbe_nativeProbe(JNIEnv* env, jclass,
-                                                      jobject model_buffer) {
+                                                      jobject model_buffer, jint total_ops) {
   ProbeOutcome outcome;
   const Symbols& symbols = GetSymbols();
 
@@ -406,10 +400,10 @@ Java_vn_tv1_restoration_GpuPartitionProbe_nativeProbe(JNIEnv* env, jclass,
   } else {
     const uint8_t* data = nullptr;
     size_t size = 0;
-    if (!GetModelBuffer(env, model_buffer, &data, &size)) {
+    if (total_ops <= 0 || !GetModelBuffer(env, model_buffer, &data, &size)) {
       outcome.status = kStatusBadModelBuffer;
     } else {
-      outcome = RunProbe(symbols, data, size);
+      outcome = RunProbe(symbols, data, size, static_cast<size_t>(total_ops));
     }
   }
 

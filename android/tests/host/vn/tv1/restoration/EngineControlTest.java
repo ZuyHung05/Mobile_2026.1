@@ -26,6 +26,18 @@ public final class EngineControlTest {
         require(Interpreter.gpuCalls == 2 && Interpreter.cpuCalls == 2, "Full image was not retried on CPU");
         for (int x = 0; x < 257; x++) require(result.bitmap.getPixel(x, 0) == 0xff536781, "Partial GPU output leaked at " + x);
         engine.close();
+        Interpreter.gpuCalls = Interpreter.cpuCalls = 0;
+        try (RestorationEngine cancellable = new RestorationEngine(context, RestorationEngine.Backend.AUTO)) {
+            try {
+                cancellable.restore(input, RestorationEngine.Task.DENOISING, () -> {
+                    if (Interpreter.gpuCalls == 1) throw new java.util.concurrent.CancellationException();
+                });
+                throw new AssertionError("Cancellation was ignored");
+            } catch (java.util.concurrent.CancellationException expected) {
+                require(Interpreter.gpuCalls == 1 && Interpreter.cpuCalls == 0,
+                        "Cancellation ran another patch or fell back to CPU");
+            }
+        }
         try { engine.restore(input, RestorationEngine.Task.DENOISING); throw new AssertionError("Closed engine accepted work"); }
         catch (IllegalStateException expected) {}
         CompatibilityList.supported = false;
@@ -66,6 +78,17 @@ public final class EngineControlTest {
         failedFallback.close();
         Interpreter.failCpuOnInit = false;
         Interpreter.failGpuOnSecondPatch = false;
+        Interpreter.invalidDefaultGpuOutput = true;
+        Interpreter.gpuCalls = Interpreter.cpuCalls = 0;
+        try (RestorationEngine gpu = new RestorationEngine(context, RestorationEngine.Backend.GPU)) {
+            RestorationEngine.Result recovered = gpu.restore(input, RestorationEngine.Task.DENOISING);
+            require(recovered.backend == RestorationEngine.Backend.GPU && recovered.fallbackReason == null,
+                    "OpenGL recovery should still report GPU");
+            require(Interpreter.gpuCalls == 3 && Interpreter.cpuCalls == 0,
+                    "Expected one invalid GPU patch then a complete OpenGL retry");
+            require(recovered.bitmap.getPixel(256, 0) == 0xff536781, "OpenGL retry did not restore the image");
+        }
+        Interpreter.invalidDefaultGpuOutput = false;
         byte[] invalidEmbedding = new byte[1024];
         java.nio.ByteBuffer.wrap(invalidEmbedding).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(Float.NaN);
         Files.write(assets.resolve("denoising.bin"), invalidEmbedding);

@@ -36,6 +36,8 @@ public final class GpuPartitionProbeDeviceTest {
                     .order(ByteOrder.nativeOrder());
         }
 
+        int expectedOps = GpuPartitionProbe.operatorCount(model);
+        assertTrue(expectedOps > 0);
         GpuPartitionProbe.PartitionInfo info = GpuPartitionProbe.probe(model);
         Log.i("TV1RestorationTest", "GPU_PARTITION_PROBE known=" + info.known +
                 " gpuOps=" + info.gpuOpCount + " totalOps=" + info.totalOpCount +
@@ -45,7 +47,7 @@ public final class GpuPartitionProbeDeviceTest {
         assertFalse("Native probe library was not packaged or loaded: " + info.method,
                 info.method.contains("native_unavailable"));
         if (info.known) {
-            assertEquals(1387, info.totalOpCount);
+            assertEquals(expectedOps, info.totalOpCount);
             assertTrue(info.gpuOpCount >= 0);
             assertTrue(info.gpuOpCount <= info.totalOpCount);
             assertEquals(info.gpuOpCount == info.totalOpCount, info.fullGpu);

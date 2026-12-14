@@ -1,5 +1,7 @@
 package vn.tv1.restoration;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -9,6 +11,22 @@ import static org.junit.Assert.assertTrue;
 
 /** Verifies the partition-field contract exposed by {@link RestorationEngine.Result}. */
 public final class ResultPartitionTest {
+    @Test public void readsOperatorCountFromMainGraphWithoutChangingBuffer() {
+        ByteBuffer model = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN);
+        model.putInt(0, 20).putInt(4, 0x334c4654);
+        model.putShort(8, (short) 10).putShort(16, (short) 4);
+        model.putInt(20, 12).putInt(24, 4).putInt(28, 1).putInt(32, 16);
+        model.putShort(36, (short) 12).putShort(46, (short) 4);
+        model.putInt(48, 12).putInt(52, 4).putInt(56, 4);
+        assertEquals(4, GpuPartitionProbe.operatorCount(model));
+        model.putInt(56, 7);
+        assertEquals(7, GpuPartitionProbe.operatorCount(model));
+        assertEquals(0, model.position());
+        model.limit(58);
+        assertEquals(-1, GpuPartitionProbe.operatorCount(model));
+        assertFalse(GpuPartitionProbe.PartitionInfo.verified(0, 7, "telemetry").known);
+    }
+
     @Test public void cpuRunReportsKnownZeroGpuPartition() {
         RestorationEngine.Result result = RestorationEngine.Result.cpu(null, null);
         assertEquals(RestorationEngine.Backend.CPU, result.backend);

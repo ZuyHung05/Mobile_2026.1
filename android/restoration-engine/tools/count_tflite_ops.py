@@ -4,8 +4,7 @@
 Usage:
     python3 tools/count_tflite_ops.py models/restoration/instructir-7d-fp32.tflite
 
-The probe's total op count constant is 1387, verified with this script against
-models/restoration/instructir-7d-fp32.tflite. Re-run it if the model is re-exported.
+Use this to independently verify the JNI probe's total on a packaged model.
 """
 
 import struct

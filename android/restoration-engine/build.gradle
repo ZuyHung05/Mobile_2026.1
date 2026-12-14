@@ -39,7 +39,11 @@ def stageInstructirAssets = tasks.register('stageInstructirAssets', Copy) {
             }
         }
     }
-    from('../../models/restoration/instructir-7d-fp32.tflite') { into 'instructir' }
+    def gpuModel = file('../../models/restoration/instructir-7d-gpu-nhwc.tflite')
+    from(gpuModel.isFile() ? gpuModel : file('../../models/restoration/instructir-7d-fp32.tflite')) {
+        into 'instructir'
+        rename { 'instructir-7d-fp32.tflite' }
+    }
     from('../../models/restoration/embeddings') { into 'instructir' }
     into generatedAssets
 }
