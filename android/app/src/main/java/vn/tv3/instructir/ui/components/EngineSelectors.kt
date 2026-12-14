@@ -2,6 +2,8 @@ package vn.tv3.instructir.ui.components
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
@@ -34,7 +36,7 @@ fun RestorationEngine.Task.assetName(): String = when (this) {
     RestorationEngine.Task.LOW_LIGHT -> "low_light"
 }
 
-/** Hàng chip chọn 1 trong 5 suy thoái; cuộn ngang để đủ chỗ trên màn hình hẹp. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TaskSelector(
     selected: RestorationEngine.Task,
@@ -42,10 +44,8 @@ fun TaskSelector(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         RestorationEngine.Task.values().forEach { task ->

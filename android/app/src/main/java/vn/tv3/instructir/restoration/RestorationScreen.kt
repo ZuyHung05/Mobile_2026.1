@@ -6,6 +6,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,9 +64,7 @@ fun RestorationRoute(modifier: Modifier = Modifier) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
-    val testImages by produceState(initialValue = emptyList<TestImage>(), context) {
-        value = TestImageRepository.list(context)
-    }
+    val testImages = rememberTestImages()
     var selectedTestAsset by rememberSaveable { mutableStateOf<String?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -75,7 +73,7 @@ fun RestorationRoute(modifier: Modifier = Modifier) {
         if (uri != null) {
             selectedTestAsset = null
             scope.launch {
-                ImageLoading.decode(context, uri).fold(
+                ImageLoading.decode(context, uri, rejectOversized = true).fold(
                     onSuccess = { bitmap -> viewModel.onImageSelected(bitmap) },
                     onFailure = { error -> viewModel.onImageLoadFailed(ImageLoading.userMessage(error)) },
                 )
@@ -102,7 +100,7 @@ fun RestorationRoute(modifier: Modifier = Modifier) {
                 val bitmap = TestImageRepository.load(context, image)
                 if (bitmap != null) {
                     selectedTestAsset = image.assetPath
-                    viewModel.onImageSelected(bitmap)
+                    viewModel.onImageSelected(bitmap, image.suggestedTask)
                 } else {
                     viewModel.onImageLoadFailed("Không đọc được ảnh test ${image.fileName}.")
                 }
@@ -175,8 +173,8 @@ fun RestorationScreen(
                     enabled = !state.isRunning,
                 )
                 Text(
-                    text = "AUTO: thử GPU trước, nếu không khởi tạo được sẽ fallback CPU " +
-                        "và hiển thị lý do. Backend thực tế luôn được báo lại sau khi chạy.",
+                    text = "AUTO: thử GPU trước. Nếu GPU gặp lỗi khi khởi tạo hoặc xử lý ảnh, " +
+                        "app chuyển sang CPU và báo lý do.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -273,6 +271,12 @@ private fun InputImageCard(
 
 @Composable
 private fun ComparisonCard(state: RestorationUiState) {
+    val before = state.inputBitmap ?: return
+    val after = state.outputBitmap
+    var showAfter by remember(before) { mutableStateOf<Boolean?>(null) }
+    showAfter?.let { selected ->
+        ImageComparisonDialog(before, after, selected, onDismiss = { showAfter = null })
+    }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -285,22 +289,23 @@ private fun ComparisonCard(state: RestorationUiState) {
             ) {
                 PreviewPane(
                     label = "Trước",
-                    bitmap = state.inputBitmap,
+                    bitmap = before,
+                    onOpen = { showAfter = false },
                     modifier = Modifier.weight(1f),
                 )
                 PreviewPane(
                     label = "Sau",
-                    bitmap = state.outputBitmap,
+                    bitmap = after,
+                    onOpen = { showAfter = true },
                     modifier = Modifier.weight(1f),
                 )
             }
-            if (state.outputBitmap == null) {
-                Text(
-                    text = "Chạy restore để xem kết quả sau.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                text = if (after == null) "Chạm ảnh để phóng to. Chạy restore để xem ảnh sau."
+                    else "Chạm một ảnh để phóng to và so sánh cùng vị trí.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -309,6 +314,7 @@ private fun ComparisonCard(state: RestorationUiState) {
 private fun PreviewPane(
     label: String,
     bitmap: Bitmap?,
+    onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -333,7 +339,7 @@ private fun PreviewPane(
                     bitmap = bitmap.asImageBitmap(),
                     contentDescription = "Ảnh $label",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().clickable(onClickLabel = "Phóng to", onClick = onOpen),
                 )
             } else {
                 Text(
@@ -420,16 +426,22 @@ private fun StatusCard(state: RestorationUiState) {
                     label = "Backend thực tế",
                     value = state.actualBackend?.displayName() ?: "—",
                 )
-                InfoRow(
-                    label = "Fallback",
-                    value = state.fallbackReason ?: if (state.actualBackend != null) "Không" else "—",
-                )
                 state.partitionSummary?.let { summary ->
-                    InfoRow(label = "Phân vùng GPU/CPU", value = summary)
+                    Text(
+                        text = "Phân vùng GPU/CPU: $summary",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 state.fallbackReason?.let { reason ->
                     Text(
-                        text = "Lý do fallback: $reason",
+                        text = when {
+                            "Batch size mismatch" in reason ->
+                                "GPU không tương thích với model trên thiết bị này. Ảnh đã được khôi phục bằng CPU."
+                            "Non-finite model output" in reason ->
+                                "GPU trả kết quả không hợp lệ. Ảnh đã được khôi phục bằng CPU."
+                            else -> "App đã chuyển sang CPU vì GPU gặp lỗi: ${reason.lineSequence().first()}"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -3,6 +3,7 @@ package vn.tv3.instructir.restoration
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import vn.tv1.restoration.RestorationEngine
 
@@ -19,6 +20,18 @@ class ImagePipelineTest {
     fun calculateInSampleSize_downsamplesVeryLargePhotos() {
         assertEquals(4, ImageLoading.calculateInSampleSize(10000, 5000, 4096))
         assertEquals(16, ImageLoading.calculateInSampleSize(40000, 30000, 4096))
+    }
+
+    @Test
+    fun restorationAcceptsUpTo4096PixelsOnEitherSide() {
+        val limit = ImageLoading.DEFAULT_MAX_DIMENSION
+        assertEquals(1, ImageLoading.calculateInSampleSize(4000, 3000, limit, rejectOversized = true))
+        assertEquals(1, ImageLoading.calculateInSampleSize(4096, 4096, limit, rejectOversized = true))
+        for ((width, height) in listOf(4097 to 3000, 3000 to 4097)) {
+            assertThrows(IOException::class.java) {
+                ImageLoading.calculateInSampleSize(width, height, limit, rejectOversized = true)
+            }
+        }
     }
 
     @Test

@@ -55,6 +55,16 @@ class RestorationViewModelTest {
     }
 
     @Test
+    fun sampleSuggestsTaskWhileLibrarySelectionKeepsManualChoice() {
+        val viewModel = RestorationViewModel(FakeExecutor())
+        viewModel.onImageSelected(TestBitmaps.fake(), RestorationEngine.Task.LOW_LIGHT)
+        assertEquals(RestorationEngine.Task.LOW_LIGHT, viewModel.uiState.value.task)
+        viewModel.selectTask(RestorationEngine.Task.DEHAZING)
+        viewModel.onImageSelected(TestBitmaps.fake())
+        assertEquals(RestorationEngine.Task.DEHAZING, viewModel.uiState.value.task)
+    }
+
+    @Test
     fun nullImage_showsErrorWithoutCallingExecutor() = runTest(dispatcher) {
         val executor = FakeExecutor()
         val viewModel = RestorationViewModel(executor)
@@ -67,6 +77,19 @@ class RestorationViewModelTest {
         assertNotNull(state.errorMessage)
         assertTrue(state.errorMessage!!.contains("Chưa có ảnh đầu vào"))
         assertEquals(0, executor.calls)
+    }
+
+    @Test
+    fun gpuDelegateFailure_doesNotBlameTheInputImage() {
+        val error = IllegalArgumentException(
+            "Failed to apply delegate: TfLiteGpuDelegate Init: Mean calculation is supported only for height and width.",
+        )
+        for (failure in listOf(error, IllegalStateException("GPU initialization failed", error))) {
+            val message = failure.toUserMessage()
+            assertTrue(message.contains("GPU"))
+            assertTrue(message.contains("CPU"))
+            assertFalse(message.contains("Dữ liệu đầu vào"))
+        }
     }
 
     @Test
@@ -273,7 +296,7 @@ class RestorationViewModelTest {
     }
 
     @Test
-    fun saveOutput_writesBitmapAndReportsFileName() = runTest(dispatcher) {
+    fun saveOutput_usesTheTaskThatProducedTheBitmap() = runTest(dispatcher) {
         val output = TestBitmaps.fake()
         val saved = mutableListOf<Pair<Bitmap, String>>()
         val saver = OutputSaver { bitmap, name ->
@@ -298,6 +321,7 @@ class RestorationViewModelTest {
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.canSave)
 
+        viewModel.selectTask(RestorationEngine.Task.LOW_LIGHT)
         viewModel.saveOutput()
         advanceUntilIdle()
 

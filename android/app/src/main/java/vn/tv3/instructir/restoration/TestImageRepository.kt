@@ -16,7 +16,7 @@ data class TestImage(
     val fileName: String,
     val width: Int,
     val height: Int,
-    /** Gợi ý suy thoái theo tên file; chỉ để hiển thị, người dùng vẫn tự chọn task. */
+    /** Tác vụ mặc định khi chọn ảnh mẫu; người dùng vẫn có thể đổi thủ công. */
     val suggestedTask: RestorationEngine.Task?,
 ) {
     val sizeLabel: String get() = "${width}×$height"

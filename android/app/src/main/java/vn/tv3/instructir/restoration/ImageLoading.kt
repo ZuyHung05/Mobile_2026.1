@@ -2,7 +2,8 @@ package vn.tv3.instructir.restoration
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ColorSpace
+import android.graphics.ImageDecoder
 import android.net.Uri
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -11,8 +12,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Giải mã ảnh người dùng chọn từ Photo Picker. Chạy trên [Dispatchers.IO], không đụng
- * tới engine. Ảnh quá lớn bị downsample theo [maxDimension] để tránh OOM; ảnh thường
- * (≤ 4096 px cạnh dài) được giữ nguyên kích thước.
+ * tới engine. Ảnh quá lớn được giảm kích thước hoặc từ chối trước khi giải mã.
  */
 object ImageLoading {
 
@@ -22,26 +22,18 @@ object ImageLoading {
         context: Context,
         uri: Uri,
         maxDimension: Int = DEFAULT_MAX_DIMENSION,
+        rejectOversized: Boolean = false,
     ): Result<Bitmap> = withContext(Dispatchers.IO) {
         try {
-            val resolver = context.contentResolver
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            // BitmapFactory.decodeStream luôn trả null khi inJustDecodeBounds = true, nên phải
-            // kiểm tra null trên chính stream thay vì kết quả của .use { decodeStream(...) }.
-            val boundsStream = resolver.openInputStream(uri)
-                ?: throw IOException("Không mở được ảnh đã chọn.")
-            boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                throw IOException("Không đọc được kích thước ảnh đã chọn.")
+            // ImageDecoder áp dụng hướng EXIF khi giải mã, không cần tạo thêm bitmap xoay.
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                val size = info.size
+                val sample = calculateInSampleSize(size.width, size.height, maxDimension, rejectOversized)
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+                if (sample > 1) decoder.setTargetSampleSize(sample)
             }
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
-            }
-            val decodeStream = resolver.openInputStream(uri)
-                ?: throw IOException("Không mở được ảnh đã chọn.")
-            val bitmap = decodeStream.use {
-                BitmapFactory.decodeStream(it, null, options)
-            } ?: throw IOException("Không giải mã được ảnh đã chọn.")
             Result.success(bitmap)
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -57,9 +49,18 @@ object ImageLoading {
         return "Không đọc được ảnh đã chọn: $detail"
     }
 
-    internal fun calculateInSampleSize(width: Int, height: Int, maxDimension: Int): Int {
+    internal fun calculateInSampleSize(
+        width: Int,
+        height: Int,
+        maxDimension: Int,
+        rejectOversized: Boolean = false,
+    ): Int {
+        val longestSide = maxOf(width, height)
+        if (rejectOversized && longestSide > maxDimension) {
+            throw IOException("Ảnh ${width}×${height} px quá lớn. Hãy chọn ảnh có cạnh dài không vượt quá $maxDimension px.")
+        }
         var sample = 1
-        while (maxOf(width, height) / sample > maxDimension) {
+        while (longestSide / sample > maxDimension) {
             sample *= 2
         }
         return sample

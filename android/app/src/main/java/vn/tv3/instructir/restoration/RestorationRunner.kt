@@ -83,7 +83,7 @@ class RestorationRunner internal constructor(
             ensureActive()
 
             val startedNs = System.nanoTime()
-            val output = engine.restore(bitmap, task)
+            val output = engine.restore(bitmap, task) { ensureActive() }
             val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
 
             val resultBitmap = output.bitmap
@@ -107,6 +107,8 @@ class RestorationRunner internal constructor(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Exception) {
+            Result.failure(error)
+        } catch (error: OutOfMemoryError) {
             Result.failure(error)
         } catch (error: LinkageError) {
             // GPU delegate có thể ném UnsatisfiedLinkError/NoClassDefFoundError.
@@ -139,6 +141,8 @@ class RestorationRunner internal constructor(
     /** Handle engine tối thiểu để test vòng đời bằng fake. */
     interface EngineHandle : AutoCloseable {
         fun restore(bitmap: Bitmap, task: RestorationEngine.Task): EngineOutput
+        fun restore(bitmap: Bitmap, task: RestorationEngine.Task, checkpoint: Runnable): EngineOutput =
+            restore(bitmap, task)
     }
 
     fun interface EngineFactory {
@@ -151,8 +155,15 @@ class RestorationRunner internal constructor(
     }
 
     private class EngineHandleAdapter(private val engine: RestorationEngine) : EngineHandle {
-        override fun restore(bitmap: Bitmap, task: RestorationEngine.Task): EngineOutput {
-            val result = engine.restore(bitmap, task)
+        override fun restore(bitmap: Bitmap, task: RestorationEngine.Task): EngineOutput =
+            restore(bitmap, task) {}
+
+        override fun restore(
+            bitmap: Bitmap,
+            task: RestorationEngine.Task,
+            checkpoint: Runnable,
+        ): EngineOutput {
+            val result = engine.restore(bitmap, task, checkpoint)
             return EngineOutput(
                 bitmap = result.bitmap,
                 backend = result.backend,

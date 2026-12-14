@@ -102,12 +102,14 @@ class RestorationViewModel(
 
     private var restoreJob: Job? = null
     private var saveJob: Job? = null
+    private var outputTask: RestorationEngine.Task? = null
 
-    fun onImageSelected(bitmap: Bitmap?) {
+    fun onImageSelected(bitmap: Bitmap?, suggestedTask: RestorationEngine.Task? = null) {
         if (_uiState.value.isRunning) return
         _uiState.update {
             it.copy(
                 inputBitmap = bitmap,
+                task = suggestedTask ?: it.task,
                 outputBitmap = null,
                 elapsedMs = null,
                 actualBackend = null,
@@ -188,6 +190,7 @@ class RestorationViewModel(
                 executor.restore(snapshot.backend, snapshot.task, snapshot.inputBitmap)
                     .fold(
                         onSuccess = { outcome ->
+                            outputTask = snapshot.task
                             _uiState.update {
                                 it.copy(
                                     isRunning = false,
@@ -254,6 +257,7 @@ class RestorationViewModel(
     fun saveOutput() {
         val snapshot = _uiState.value
         val bitmap = snapshot.outputBitmap ?: return
+        val task = outputTask ?: return
         if (snapshot.isRunning || snapshot.isSaving) return
         val saver = outputSaver
         if (saver == null) {
@@ -265,7 +269,7 @@ class RestorationViewModel(
 
         val displayName = buildString {
             append("instructir_")
-            append(snapshot.task.name.lowercase(Locale.US))
+            append(task.name.lowercase(Locale.US))
             append('_')
             append(TIMESTAMP_FORMAT.format(LocalDateTime.now()))
             append(".png")
@@ -327,6 +331,9 @@ class RestorationViewModel(
 
 /** Chuyển lỗi kỹ thuật thành thông báo ngắn gọn, không làm lộ stack trace lên UI. */
 internal fun Throwable.toUserMessage(): String {
+    if (this is OutOfMemoryError) {
+        return "Không đủ bộ nhớ để khôi phục ảnh này. Hãy chọn ảnh có độ phân giải thấp hơn."
+    }
     val detail = buildString {
         append(message?.takeIf { it.isNotBlank() } ?: "không có thông tin chi tiết")
         // Engine bọc lỗi gốc trong cause (VD "GPU initialization failed" kèm lý do
@@ -335,6 +342,9 @@ internal fun Throwable.toUserMessage(): String {
         if (!causeMessage.isNullOrBlank() && !contains(causeMessage)) {
             append(" (").append(causeMessage).append(')')
         }
+    }
+    if ("TfLiteGpuDelegate" in detail) {
+        return "GPU không khởi tạo được model trên thiết bị này. Hãy chọn CPU hoặc AUTO."
     }
     return when (this) {
         is IllegalArgumentException -> "Dữ liệu đầu vào không hợp lệ: $detail"
