@@ -21,7 +21,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,11 +47,8 @@ fun BenchmarkRoute(modifier: Modifier = Modifier) {
     val viewModel: BenchmarkViewModel = viewModel(factory = factory)
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    val testImages by produceState(initialValue = emptyList<TestImage>(), context) {
-        value = TestImageRepository.list(context)
-    }
-    LaunchedEffect(testImages) {
-        if (testImages.isNotEmpty()) viewModel.onTestImagesLoaded(testImages)
+    LaunchedEffect(context, viewModel) {
+        viewModel.onTestImagesLoaded(TestImageRepository.list(context))
     }
 
     BenchmarkScreen(
@@ -66,7 +62,7 @@ fun BenchmarkRoute(modifier: Modifier = Modifier) {
 }
 
 /**
- * Màn hình Benchmark với **3 kịch bản độc lập**: Full GPU / Hybrid / CPU-only.
+ * Màn hình Benchmark với **3 kịch bản độc lập** và AUTO: Full GPU / Hybrid / CPU-only / AUTO.
  * Mỗi kịch bản có nút chạy riêng và thẻ kết quả riêng; chỉ một kịch bản chạy tại một thời điểm.
  */
 @Composable
@@ -91,7 +87,7 @@ fun BenchmarkScreen(
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            text = "Kiểm tra 3 kịch bản độc lập: Full GPU, Hybrid, CPU-only. Full GPU và Hybrid " +
+            text = "Đo Full GPU, Hybrid, CPU-only hoặc AUTO. Full GPU và Hybrid " +
                 "cùng chạy cấu hình GPU; Hybrid tự phân loại kết quả từ số probe (Hybrid thật / " +
                 "tương đương Full GPU / chưa xác định). Mỗi lần chạy dùng đúng quy trình của đồ " +
                 "án: khởi tạo engine một lần trước khi đo (init không cộng vào latency) → warm-up " +
@@ -160,7 +156,7 @@ private fun ConfigCard(
             )
             Text(
                 text = "Backend cố định theo từng kịch bản: Full GPU → GPU, Hybrid → GPU " +
-                    "(tự phân loại Hybrid/Full GPU từ số probe sau khi đo), CPU-only → CPU.",
+                    "(tự phân loại Hybrid/Full GPU sau khi đo), CPU-only → CPU, AUTO → thử GPU rồi chuyển sang CPU nếu cần.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -374,6 +370,9 @@ private fun ResultDetails(result: BenchmarkResultUi, scenario: BenchmarkScenario
     InfoRow("Backend thực tế", result.actualBackend.displayName())
     InfoRow("Nhãn phân vùng", result.partitionLabel)
     InfoRow("Phân vùng GPU/CPU", result.partitionDetailLabel)
+    if (result.partitionKnown && result.totalOpCount > 0 && result.gpuOpCount in 0..result.totalOpCount) {
+        InfoRow("Số node CPU", (result.totalOpCount - result.gpuOpCount).toString())
+    }
     // Thẻ Hybrid có dòng kết luận riêng (hybridResultNotice); các thẻ GPU khác giữ cảnh báo
     // chung theo đúng nhãn phân vùng của engine.
     if (result.actualBackend == RestorationEngine.Backend.GPU &&

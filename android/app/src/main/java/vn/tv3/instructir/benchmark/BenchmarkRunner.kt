@@ -55,7 +55,7 @@ data class BenchmarkOutcome(
     val actualBackend: RestorationEngine.Backend,
     val fallbackReason: String?,
     /**
-     * Thông tin phân vùng lấy từ `RestorationEngine.Result` của lượt chạy đầu tiên.
+     * Thông tin phân vùng lấy từ `RestorationEngine.Result` của lượt đo cuối cùng.
      * CPU (kể cả AUTO fallback) → `true`; GPU → kết quả probe native (false khi probe không đo
      * được phân vùng trên thiết bị/lần chạy đó).
      */
@@ -128,9 +128,10 @@ interface BenchmarkExecutor {
  */
 class BenchmarkRunner internal constructor(
     private val engineFactory: RestorationRunner.EngineFactory,
+    private val startProbe: (() -> DelegationProbe)? = null,
 ) : BenchmarkExecutor {
 
-    constructor(context: Context) : this(DefaultEngineFactory(context.applicationContext))
+    constructor(context: Context) : this(DefaultEngineFactory(context.applicationContext), ::DelegationProbe)
 
     override suspend fun run(
         config: BenchmarkConfig,
@@ -143,6 +144,7 @@ class BenchmarkRunner internal constructor(
             )
         }
 
+        val probe = startProbe?.invoke()
         val runStartedNs = System.nanoTime()
         var engine: RestorationRunner.EngineHandle? = null
         try {
@@ -152,53 +154,43 @@ class BenchmarkRunner internal constructor(
             val engineInitMs = (System.nanoTime() - initStartedNs) / 1_000_000L
             ensureActive()
 
-            var actualBackend = config.backend
-            var fallbackReason: String? = null
-            var partitionKnown = false
-            var fullGpu = false
-            var gpuOpCount = -1
-            var totalOpCount = -1
-            var gpuPercentage = -1f
-            var backendCaptured = false
+            var actualBackend: RestorationEngine.Backend? = null
+            var lastOutput: RestorationRunner.EngineOutput? = null
 
-            fun captureBackend(output: RestorationRunner.EngineOutput) {
-                if (backendCaptured) return
-                actualBackend = output.backend
-                fallbackReason = output.fallbackReason
-                partitionKnown = output.partitionKnown
-                fullGpu = output.fullGpu
-                gpuOpCount = output.gpuOpCount
-                totalOpCount = output.totalOpCount
-                gpuPercentage = output.gpuPercentage
-                backendCaptured = true
-            }
-
-            fun runOnce(label: String): Long {
+            fun runOnce(label: String, measuring: Boolean): Long {
                 val startedNs = System.nanoTime()
                 val output = activeEngine.restore(bitmap, config.task)
                 val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
                 val outputBitmap = output.bitmap
                     ?: throw IllegalStateException("Engine trả về ảnh null ($label).")
-                captureBackend(output)
                 // Ảnh ra không dùng cho benchmark; trả bộ nhớ ngay để 50 lượt ảnh lớn không dồn GC.
                 if (outputBitmap !== bitmap) outputBitmap.recycle()
+                check(!measuring || actualBackend == null || actualBackend == output.backend) {
+                    "Backend đổi từ $actualBackend sang ${output.backend} trong lúc đo. Hãy đo lại trên ${output.backend}."
+                }
+                actualBackend = output.backend
+                lastOutput = output
                 return elapsedMs
             }
 
             repeat(config.warmupRuns) { index ->
                 ensureActive()
-                runOnce("warm-up ${index + 1}/${config.warmupRuns}")
+                runOnce("warm-up ${index + 1}/${config.warmupRuns}", measuring = false)
                 onProgress(BenchmarkProgress(BenchmarkPhase.WARMING_UP, index + 1, config.warmupRuns))
             }
 
             val samples = LongArray(config.measuredRuns)
             repeat(config.measuredRuns) { index ->
                 ensureActive()
-                samples[index] = runOnce("lượt đo ${index + 1}/${config.measuredRuns}")
+                samples[index] = runOnce("lượt đo ${index + 1}/${config.measuredRuns}", measuring = true)
                 onProgress(BenchmarkProgress(BenchmarkPhase.MEASURING, index + 1, config.measuredRuns))
             }
 
+            val measuredBackend = checkNotNull(actualBackend)
+            val measured = checkNotNull(lastOutput)
             val stats = computeBenchmarkStats(samples)
+            val totalElapsedMs = (System.nanoTime() - runStartedNs) / 1_000_000L
+            val logReport = if (measured.totalOpCount <= 0) probe?.finish(measuredBackend) else null
             Result.success(
                 BenchmarkOutcome(
                     averageMs = stats.averageMs,
@@ -208,15 +200,15 @@ class BenchmarkRunner internal constructor(
                     samplesMs = samples.toList(),
                     warmupRuns = config.warmupRuns,
                     measuredRuns = config.measuredRuns,
-                    actualBackend = actualBackend,
-                    fallbackReason = fallbackReason,
-                    partitionKnown = partitionKnown,
-                    fullGpu = fullGpu,
-                    gpuOpCount = gpuOpCount,
-                    totalOpCount = totalOpCount,
-                    gpuPercentage = gpuPercentage,
+                    actualBackend = measuredBackend,
+                    fallbackReason = measured.fallbackReason,
+                    partitionKnown = measured.partitionKnown || logReport != null,
+                    fullGpu = logReport?.let { it.gpuNodes == it.totalNodes } ?: measured.fullGpu,
+                    gpuOpCount = logReport?.gpuNodes ?: measured.gpuOpCount,
+                    totalOpCount = logReport?.totalNodes ?: measured.totalOpCount,
+                    gpuPercentage = logReport?.gpuPercent?.toFloat() ?: measured.gpuPercentage,
                     engineInitMs = engineInitMs,
-                    totalElapsedMs = (System.nanoTime() - runStartedNs) / 1_000_000L,
+                    totalElapsedMs = totalElapsedMs,
                     imageWidth = config.imageWidth,
                     imageHeight = config.imageHeight,
                 ),

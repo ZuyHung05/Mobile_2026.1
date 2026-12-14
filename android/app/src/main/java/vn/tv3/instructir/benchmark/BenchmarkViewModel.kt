@@ -147,7 +147,7 @@ data class BenchmarkUiState(
 }
 
 /**
- * ViewModel màn hình Benchmark với 3 kịch bản độc lập (Full GPU / Hybrid / CPU-only).
+ * ViewModel màn hình Benchmark với các kịch bản độc lập (Full GPU / Hybrid / CPU-only / AUTO).
  *
  * Toàn bộ vòng đời engine nằm trong [BenchmarkExecutor] (mặc định [BenchmarkRunner]) chạy trên
  * worker `Dispatchers.Default`; ViewModel chỉ điều phối StateFlow và không bao giờ gọi engine
@@ -175,48 +175,35 @@ class BenchmarkViewModel(
             val defaultImage = images.firstOrNull {
                 it.suggestedTask == RestorationEngine.Task.DENOISING
             } ?: images.firstOrNull()
-            val selection = stillThere ?: defaultImage
-            val selectionChanged = selection?.assetPath != current.selectedImage?.assetPath
-            current.copy(
-                testImages = images,
-                selectedImage = selection,
-                // Đổi ảnh đo thì kết quả cũ không còn tương ứng — không để người đọc nhầm.
-                scenarioStates = if (selectionChanged) {
-                    current.scenarioStates.resetRunnableScenarios()
-                } else {
-                    current.scenarioStates
-                },
-            )
+            val updated = current.copy(testImages = images)
+            if (stillThere != null && stillThere == current.selectedImage) updated
+            else updated.withImage(stillThere ?: defaultImage)
         }
     }
 
+    private fun BenchmarkUiState.withImage(image: TestImage?): BenchmarkUiState {
+        val nextTask = image?.suggestedTask ?: task
+        if (selectedImage == image && task == nextTask) return this
+        return copy(selectedImage = image, task = nextTask).withoutMeasurements()
+    }
+
+    private fun BenchmarkUiState.withoutMeasurements() = copy(
+        scenarioStates = scenarioStates.resetRunnableScenarios(),
+        errorMessage = null, infoMessage = null, progressCompleted = 0, progressTotal = 0,
+    )
+
     fun selectImage(image: TestImage) {
-        if (_uiState.value.isRunning) return
-        _uiState.update {
-            it.copy(
-                selectedImage = image,
-                scenarioStates = it.scenarioStates.resetRunnableScenarios(),
-                errorMessage = null,
-                infoMessage = null,
-            )
-        }
+        _uiState.update { if (it.isRunning) it else it.withImage(image) }
     }
 
     fun selectTask(task: RestorationEngine.Task) {
-        if (_uiState.value.isRunning) return
-        // Đổi cấu hình thì kết quả cũ không còn tương ứng — không để người đọc nhầm.
         _uiState.update {
-            it.copy(
-                task = task,
-                scenarioStates = it.scenarioStates.resetRunnableScenarios(),
-                errorMessage = null,
-                infoMessage = null,
-            )
+            if (it.isRunning || it.task == task) it else it.copy(task = task).withoutMeasurements()
         }
     }
 
     /**
-     * Chạy đúng một kịch bản. Cả 3 kịch bản đều chạy thật: Hybrid dùng đúng cấu hình
+     * Chạy đúng một kịch bản. Các kịch bản đều chạy thật: Hybrid dùng đúng cấu hình
      * `Backend.GPU` (đường duy nhất để engine có thể phân vùng một phần) rồi tự phân loại kết
      * quả từ số probe: `partitionKnown && !fullGpu` → Hybrid thật; `fullGpu` → không có hybrid
      * thật, tương đương Full GPU; `!partitionKnown` → chưa kết luận được. Không có số giả.

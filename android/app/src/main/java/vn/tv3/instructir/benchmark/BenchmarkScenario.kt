@@ -3,12 +3,12 @@ package vn.tv3.instructir.benchmark
 import vn.tv1.restoration.RestorationEngine
 
 /**
- * Ba kịch bản benchmark bắt buộc của đồ án, mỗi kịch bản chạy và hiển thị kết quả độc lập.
+ * Ba kịch bản benchmark của đồ án và chế độ AUTO, mỗi cấu hình có kết quả độc lập.
  *
  * Engine TV1 có `Backend { CPU, GPU, AUTO }`, `Result` mang thông tin phân vùng
  * (`partitionKnown`, `fullGpu`, `gpuPercentage`, …) và probe native (JNI) đo phân vùng graph thật:
  * - [FULL_GPU]  → `Backend.GPU` (yêu cầu GPU delegate, không fallback CPU). Khi probe xác minh
- *   được phân vùng, nhãn là "Full GPU" nếu `gpuOpCount == totalOpCount` (G == T = 1387) và
+ *   được phân vùng, nhãn là "Full GPU" nếu `gpuOpCount == totalOpCount` (G == T) và
  *   "Hybrid" nếu 0 < G < T. Nếu probe không đo được (emulator, thiếu native lib…) engine trả
  *   `partitionKnown = false` và nhãn là "GPU — phân vùng chưa xác định".
  * - [CPU_ONLY]  → `Backend.CPU`.
@@ -31,7 +31,7 @@ enum class BenchmarkScenario(
         requestedBackend = RestorationEngine.Backend.GPU,
         description = "Yêu cầu engine chạy toàn bộ mô hình trên GPU (không fallback CPU). " +
             "Probe native của engine đo phân vùng graph: nhãn \"Full GPU\" khi xác minh đủ " +
-            "1387/1387 op chạy GPU, \"Hybrid\" khi chỉ một phần op chạy GPU; nếu probe không " +
+            "toàn bộ op chạy GPU, \"Hybrid\" khi chỉ một phần op chạy GPU; nếu probe không " +
             "đo được (VD emulator) thì nhãn \"GPU — phân vùng chưa xác định\". Trên emulator " +
             "GPU delegate thường không khả dụng → PENDING.",
         runnable = true,
@@ -53,11 +53,16 @@ enum class BenchmarkScenario(
         description = "Mô hình chạy hoàn toàn trên CPU. Trên emulator kết quả được gắn " +
             "nhãn \"Emulator CPU\" để không nhầm với số đo máy thật.",
         runnable = true,
+    ),
+    AUTO(
+        label = "AUTO",
+        requestedBackend = RestorationEngine.Backend.AUTO,
+        description = "Thử GPU trước. Nếu GPU gặp lỗi, app chuyển sang CPU và hiển thị lý do.",
+        runnable = true,
     );
 
     companion object {
-        /** Thứ tự hiển thị cố định: Full GPU → Hybrid → CPU-only. */
-        val displayOrder: List<BenchmarkScenario> = listOf(FULL_GPU, HYBRID, CPU_ONLY)
+        val displayOrder: List<BenchmarkScenario> = entries
     }
 }
 
@@ -122,7 +127,7 @@ internal fun hybridResultNotice(result: BenchmarkResultUi): String = when {
         "Đây là số Hybrid thật (probe xác nhận 0 < G < T)."
 }
 
-/** Trạng thái khởi tạo: cả 3 kịch bản đều chưa chạy, không có số liệu giả. */
+/** Trạng thái khởi tạo: các kịch bản đều chưa chạy, không có số liệu giả. */
 internal fun initialScenarioStates(): Map<BenchmarkScenario, ScenarioUiState> =
     BenchmarkScenario.displayOrder.associateWith { scenario ->
         ScenarioUiState(scenario = scenario)
@@ -134,7 +139,7 @@ internal fun Map<BenchmarkScenario, ScenarioUiState>.withScenario(
 
 /**
  * Xóa kết quả/lỗi của các kịch bản chạy được khi đổi cấu hình (task/ảnh), tránh hiển thị
- * số của cấu hình cũ. Cả 3 kịch bản hiện đều chạy được (Hybrid chạy cấu hình GPU và tự
+ * số của cấu hình cũ. Các kịch bản hiện đều chạy được (Hybrid chạy cấu hình GPU và tự
  * phân loại), nên kết quả của tất cả đều bị xóa khi cấu hình đo thay đổi.
  */
 internal fun Map<BenchmarkScenario, ScenarioUiState>.resetRunnableScenarios():

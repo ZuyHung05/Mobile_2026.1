@@ -267,6 +267,29 @@ class BenchmarkRunnerTest {
     }
 
     @Test
+    fun fallbackDuringWarmupReportsCpuButMidMeasurementSwitchCannotBeAveraged() = runBlocking {
+        fun runner(switchAt: Int) = BenchmarkRunner(RestorationRunner.EngineFactory {
+            object : RestorationRunner.EngineHandle {
+                var calls = 0
+                override fun restore(bitmap: Bitmap, task: RestorationEngine.Task): RestorationRunner.EngineOutput {
+                    val cpu = ++calls >= switchAt
+                    return RestorationRunner.EngineOutput(
+                        bitmap,
+                        if (cpu) RestorationEngine.Backend.CPU else RestorationEngine.Backend.GPU,
+                        if (cpu) "GPU failure" else null,
+                    )
+                }
+                override fun close() = Unit
+            }
+        })
+        val config = config(RestorationEngine.Backend.AUTO, warmupRuns = 2, measuredRuns = 3)
+        val recovered = runner(2).run(config, TestBitmaps.fake()) {}.getOrThrow()
+        assertEquals(RestorationEngine.Backend.CPU, recovered.actualBackend)
+        assertEquals("GPU failure", recovered.fallbackReason)
+        assertTrue(runner(4).run(config, TestBitmaps.fake()) {}.isFailure)
+    }
+
+    @Test
     fun engineInitFailure_isReturnedAsFailure() = runBlocking {
         val runner = BenchmarkRunner(
             RestorationRunner.EngineFactory {

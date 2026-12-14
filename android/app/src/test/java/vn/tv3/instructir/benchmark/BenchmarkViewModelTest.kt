@@ -128,19 +128,20 @@ class BenchmarkViewModelTest {
     }
 
     @Test
-    fun initialState_hasThreeScenarios_allIdleRunnableWithoutNumbers() {
+    fun initialState_allScenariosIdleRunnableWithoutNumbers() {
         val state = BenchmarkUiState()
 
-        assertEquals(3, state.scenarioStates.size)
+        assertEquals(4, state.scenarioStates.size)
         assertEquals(
             listOf(
                 BenchmarkScenario.FULL_GPU,
                 BenchmarkScenario.HYBRID,
                 BenchmarkScenario.CPU_ONLY,
+                BenchmarkScenario.AUTO,
             ),
             BenchmarkScenario.displayOrder,
         )
-        // Cả 3 kịch bản (kể cả Hybrid) đều chưa chạy và không có số liệu giả.
+        // Các kịch bản (kể cả Hybrid) đều chưa chạy và không có số liệu giả.
         assertTrue(state.scenarioStates.values.all { it.status == ScenarioStatus.IDLE })
         assertTrue(state.scenarioStates.values.all { it.result == null })
         assertTrue(state.scenarioStates.values.all { it.pendingReason == null })
@@ -151,6 +152,19 @@ class BenchmarkViewModelTest {
         assertTrue("Full GPU phải chạy được", loaded.canRunScenario(FULL_GPU))
         assertTrue("Hybrid phải chạy được (dùng cấu hình GPU)", loaded.canRunScenario(HYBRID))
         assertTrue("CPU-only phải chạy được", loaded.canRunScenario(CPU_ONLY))
+    }
+
+    @Test
+    fun autoUsesActualBackendAndReportsFallback() = runTest(dispatcher) {
+        val executor = FakeExecutor(result = Result.success(outcome(fallbackReason = "unsupported")))
+        val model = viewModel(executor)
+        model.onTestImagesLoaded(listOf(denoisingImage))
+        model.runBenchmark(BenchmarkScenario.AUTO)
+        advanceUntilIdle()
+        assertEquals(RestorationEngine.Backend.AUTO, executor.lastConfig?.backend)
+        val result = model.uiState.value.scenario(BenchmarkScenario.AUTO).result!!
+        assertEquals("CPU", result.partitionLabel)
+        assertEquals("unsupported", result.fallbackReason)
     }
 
     @Test
@@ -190,6 +204,10 @@ class BenchmarkViewModelTest {
         model.onTestImagesLoaded(listOf(deblurringImage, denoisingImage))
 
         assertEquals("deblurring.png", model.uiState.value.selectedImage?.fileName)
+        assertEquals(RestorationEngine.Task.DEBLURRING, model.uiState.value.task)
+        model.selectTask(RestorationEngine.Task.DERAINING)
+        model.onTestImagesLoaded(listOf(deblurringImage, denoisingImage))
+        assertEquals(RestorationEngine.Task.DERAINING, model.uiState.value.task)
     }
 
     @Test
@@ -758,7 +776,11 @@ class BenchmarkViewModelTest {
         assertNotNull(model.uiState.value.scenario(CPU_ONLY).result)
         assertNotNull(model.uiState.value.scenario(HYBRID).result)
 
+        model.selectImage(denoisingImage)
+        model.selectTask(RestorationEngine.Task.DENOISING)
+        assertNotNull(model.uiState.value.scenario(CPU_ONLY).result)
         model.selectTask(RestorationEngine.Task.DEBLURRING)
+        assertNull(model.uiState.value.infoMessage)
         assertNull(model.uiState.value.scenario(CPU_ONLY).result)
         assertEquals(ScenarioStatus.IDLE, model.uiState.value.scenario(CPU_ONLY).status)
         assertNull(model.uiState.value.scenario(HYBRID).result)
@@ -769,6 +791,7 @@ class BenchmarkViewModelTest {
         assertNotNull(model.uiState.value.scenario(CPU_ONLY).result)
 
         model.selectImage(deblurringImage)
+        assertNull(model.uiState.value.infoMessage)
         assertNull(model.uiState.value.scenario(CPU_ONLY).result)
         assertEquals(ScenarioStatus.IDLE, model.uiState.value.scenario(CPU_ONLY).status)
         assertNull(model.uiState.value.scenario(HYBRID).result)
