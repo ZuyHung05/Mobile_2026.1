@@ -177,10 +177,11 @@ class YoloEvaluationViewModel(
         _uiState.update { it.copy(evalBackend = backend, errorMessage = null) }
     }
 
-    fun onImageSelected(slot: ImageSlot, bitmap: Bitmap?) {
+    fun onImageSelected(slot: ImageSlot, bitmap: Bitmap?, suggestedTask: RestorationEngine.Task? = null) {
         if (_uiState.value.isBusy) return
         _uiState.update { current ->
             current.copy(
+                restoreTask = if (slot == ImageSlot.BEFORE && suggestedTask != null) suggestedTask else current.restoreTask,
                 beforeBitmap = if (slot == ImageSlot.BEFORE) bitmap else current.beforeBitmap,
                 afterBitmap = if (slot == ImageSlot.AFTER) bitmap else current.afterBitmap,
                 beforeDetections = emptyList(),
@@ -412,6 +413,7 @@ class YoloEvaluationViewModel(
                     cancelRequested = false,
                     evaluationProgress = null,
                     evaluationMessage = "Đang khởi tạo RestorationEngine & YoloEngine…",
+                    infoMessage = null,
                     errorMessage = null,
                 )
             }
@@ -485,7 +487,7 @@ class YoloEvaluationViewModel(
         val job = activeJob
         if (job == null || !job.isActive) return
         _uiState.update {
-            it.copy(cancelRequested = true, infoMessage = "Đang hủy tác vụ…")
+            it.copy(cancelRequested = true, infoMessage = null)
         }
         job.cancel()
     }

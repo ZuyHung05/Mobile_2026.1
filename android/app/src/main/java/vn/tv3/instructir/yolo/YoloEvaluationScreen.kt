@@ -28,7 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,6 +46,7 @@ import vn.tv3.instructir.restoration.ImageLoading
 import vn.tv3.instructir.restoration.TestImage
 import vn.tv3.instructir.restoration.TestImageGallery
 import vn.tv3.instructir.restoration.TestImageRepository
+import vn.tv3.instructir.restoration.rememberTestImages
 import vn.tv3.instructir.ui.components.BackendSelector
 import vn.tv3.instructir.ui.components.TaskSelector
 import vn.tv3.instructir.yolo.contract.MapMetrics
@@ -63,9 +63,7 @@ fun YoloEvaluationRoute(modifier: Modifier = Modifier) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
-    val testImages by produceState(initialValue = emptyList<TestImage>(), context) {
-        value = TestImageRepository.list(context)
-    }
+    val testImages = rememberTestImages()
     var selectedBeforeAsset by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedAfterAsset by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -112,7 +110,7 @@ fun YoloEvaluationRoute(modifier: Modifier = Modifier) {
             scope.launch {
                 val bitmap = TestImageRepository.load(context, image)
                 if (bitmap != null) {
-                    viewModel.onImageSelected(slot, bitmap)
+                    viewModel.onImageSelected(slot, bitmap, image.suggestedTask)
                     when (slot) {
                         ImageSlot.BEFORE -> selectedBeforeAsset = image.assetPath
                         ImageSlot.AFTER -> selectedAfterAsset = image.assetPath

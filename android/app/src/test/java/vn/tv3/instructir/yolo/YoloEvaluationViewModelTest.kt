@@ -118,6 +118,15 @@ class YoloEvaluationViewModelTest {
     }
 
     @Test
+    fun onlyBeforeSampleSuggestsQuickRestoreTask() {
+        val model = YoloEvaluationViewModel(FakeExecutor())
+        model.onImageSelected(ImageSlot.BEFORE, TestBitmaps.fake(), RestorationEngine.Task.DERAINING)
+        assertEquals(RestorationEngine.Task.DERAINING, model.uiState.value.restoreTask)
+        model.onImageSelected(ImageSlot.AFTER, TestBitmaps.fake(), RestorationEngine.Task.LOW_LIGHT)
+        assertEquals(RestorationEngine.Task.DERAINING, model.uiState.value.restoreTask)
+    }
+
+    @Test
     fun missingImage_showsErrorWithoutCallingExecutor() = runTest(dispatcher) {
         val executor = FakeExecutor()
         val viewModel = YoloEvaluationViewModel(executor)
@@ -307,8 +316,18 @@ class YoloEvaluationViewModelTest {
         viewModel.cancel()
         advanceUntilIdle()
 
-        assertFalse(viewModel.uiState.value.isEvaluating)
-        assertTrue(viewModel.uiState.value.evaluationMessage!!.contains("Đã hủy đánh giá"))
+        val state = viewModel.uiState.value
+        assertFalse(state.isEvaluating)
+        assertFalse(state.cancelRequested)
+        assertNull(state.infoMessage)
+        assertTrue(state.evaluationMessage!!.contains("Đã hủy đánh giá"))
+
+        viewModel.runEvaluation()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isEvaluating)
+        assertNull(viewModel.uiState.value.infoMessage)
+        viewModel.cancel()
+        advanceUntilIdle()
     }
 
     @Test
