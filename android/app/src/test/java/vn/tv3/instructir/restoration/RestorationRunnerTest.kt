@@ -336,4 +336,120 @@ class RestorationRunnerTest {
         assertEquals(0, restoreCalls)
         assertTrue(job.isCancelled)
     }
+
+    @Test
+    fun computeWorkingSize_scalesOnlyImagesLargerThanMaxDimension() {
+        assertNull(RestorationRunner.computeWorkingSize(800, 600, 1024))
+        assertNull(RestorationRunner.computeWorkingSize(1024, 768, 1024))
+        assertNull(RestorationRunner.computeWorkingSize(0, 500, 1024))
+        assertEquals(1024 to 576, RestorationRunner.computeWorkingSize(1280, 720, 1024))
+        assertEquals(1024 to 683, RestorationRunner.computeWorkingSize(3000, 2000, 1024))
+        assertEquals(512 to 1024, RestorationRunner.computeWorkingSize(2000, 4000, 1024))
+    }
+
+    @Test
+    fun maxWorkingDimension_downscalesBeforeEngineAndUpscalesBackAndRecyclesTemporaries() = runBlocking {
+        val original = TestBitmaps.fake()
+        val downscaled = TestBitmaps.fake()
+        val restoredSmall = TestBitmaps.fake()
+        val upscaled = TestBitmaps.fake()
+        val scaleCalls = mutableListOf<Triple<Bitmap, Int, Int>>()
+        val recycled = mutableListOf<Bitmap>()
+        val sizes = mutableMapOf(
+            original to (3000 to 2000),
+            downscaled to (1024 to 683),
+            restoredSmall to (1024 to 683),
+            upscaled to (3000 to 2000),
+        )
+        val fakeScaler = object : RestorationRunner.BitmapScaler {
+            override fun widthOf(bitmap: Bitmap): Int = sizes.getValue(bitmap).first
+            override fun heightOf(bitmap: Bitmap): Int = sizes.getValue(bitmap).second
+            override fun scale(bitmap: Bitmap, width: Int, height: Int): Bitmap {
+                scaleCalls += Triple(bitmap, width, height)
+                return when (bitmap) {
+                    original -> downscaled
+                    restoredSmall -> upscaled
+                    else -> error("Unexpected bitmap scaled")
+                }
+            }
+            override fun recycle(bitmap: Bitmap) {
+                recycled += bitmap
+            }
+        }
+        var engineInput: Bitmap? = null
+        val runner = RestorationRunner(
+            RestorationRunner.EngineFactory {
+                object : RestorationRunner.EngineHandle {
+                    override fun restore(bitmap: Bitmap, task: RestorationEngine.Task): RestorationRunner.EngineOutput {
+                        engineInput = bitmap
+                        return RestorationRunner.EngineOutput(restoredSmall, RestorationEngine.Backend.GPU, null)
+                    }
+                    override fun close() {}
+                }
+            },
+            scaler = fakeScaler,
+        )
+
+        val outcome = runner.restore(
+            RestorationEngine.Backend.AUTO,
+            RestorationEngine.Task.DEBLURRING,
+            original,
+            maxWorkingDimension = 1024,
+        ).getOrThrow()
+
+        assertSame(downscaled, engineInput)
+        assertSame(upscaled, outcome.bitmap)
+        assertEquals(1024, outcome.workingWidth)
+        assertEquals(683, outcome.workingHeight)
+        assertEquals(
+            listOf(Triple(original, 1024, 683), Triple(restoredSmall, 3000, 2000)),
+            scaleCalls,
+        )
+        assertTrue(downscaled in recycled)
+        assertTrue(restoredSmall in recycled)
+        assertFalse(original in recycled)
+        assertFalse(upscaled in recycled)
+    }
+
+    @Test
+    fun maxWorkingDimension_skipsScalingWhenImageAlreadyFits() = runBlocking {
+        val original = TestBitmaps.fake()
+        val restored = TestBitmaps.fake()
+        var scaleCalls = 0
+        val fakeScaler = object : RestorationRunner.BitmapScaler {
+            override fun widthOf(bitmap: Bitmap): Int = 800
+            override fun heightOf(bitmap: Bitmap): Int = 600
+            override fun scale(bitmap: Bitmap, width: Int, height: Int): Bitmap {
+                scaleCalls += 1
+                return bitmap
+            }
+            override fun recycle(bitmap: Bitmap) {}
+        }
+        var engineInput: Bitmap? = null
+        val runner = RestorationRunner(
+            RestorationRunner.EngineFactory {
+                object : RestorationRunner.EngineHandle {
+                    override fun restore(bitmap: Bitmap, task: RestorationEngine.Task): RestorationRunner.EngineOutput {
+                        engineInput = bitmap
+                        return RestorationRunner.EngineOutput(restored, RestorationEngine.Backend.CPU, null)
+                    }
+                    override fun close() {}
+                }
+            },
+            scaler = fakeScaler,
+        )
+
+        val outcome = runner.restore(
+            RestorationEngine.Backend.CPU,
+            RestorationEngine.Task.DENOISING,
+            original,
+            maxWorkingDimension = 1024,
+        ).getOrThrow()
+
+        assertEquals(0, scaleCalls)
+        assertSame(original, engineInput)
+        assertSame(restored, outcome.bitmap)
+        assertNull(outcome.workingWidth)
+        assertNull(outcome.workingHeight)
+    }
 }

@@ -2,6 +2,7 @@ package vn.tv3.instructir.restoration
 
 import android.content.Context
 import android.graphics.Bitmap
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -37,6 +38,9 @@ data class RestorationOutcome(
     val totalOpCount: Int = -1,
     /** `gpuOpCount / totalOpCount * 100`; 0 với CPU, -1 khi chưa xác định. */
     val gpuPercentage: Float = -1f,
+    /** Kích thước trung gian khi bật thu nhỏ trước khi khôi phục; null nếu giữ nguyên gốc. */
+    val workingWidth: Int? = null,
+    val workingHeight: Int? = null,
 )
 
 /**
@@ -48,6 +52,13 @@ interface RestoreExecutor {
         task: RestorationEngine.Task,
         bitmap: Bitmap?,
     ): Result<RestorationOutcome>
+
+    suspend fun restore(
+        backend: RestorationEngine.Backend,
+        task: RestorationEngine.Task,
+        bitmap: Bitmap?,
+        maxWorkingDimension: Int?,
+    ): Result<RestorationOutcome> = restore(backend, task, bitmap)
 }
 
 /**
@@ -61,6 +72,7 @@ interface RestoreExecutor {
  */
 class RestorationRunner internal constructor(
     private val engineFactory: EngineFactory,
+    private val scaler: BitmapScaler = AndroidBitmapScaler,
 ) : RestoreExecutor {
 
     constructor(context: Context) : this(DefaultEngineFactory(context.applicationContext))
@@ -69,6 +81,13 @@ class RestorationRunner internal constructor(
         backend: RestorationEngine.Backend,
         task: RestorationEngine.Task,
         bitmap: Bitmap?,
+    ): Result<RestorationOutcome> = restore(backend, task, bitmap, maxWorkingDimension = null)
+
+    override suspend fun restore(
+        backend: RestorationEngine.Backend,
+        task: RestorationEngine.Task,
+        bitmap: Bitmap?,
+        maxWorkingDimension: Int?,
     ): Result<RestorationOutcome> = withContext(Dispatchers.Default) {
         if (bitmap == null) {
             return@withContext Result.failure(
@@ -77,23 +96,48 @@ class RestorationRunner internal constructor(
         }
 
         var engine: EngineHandle? = null
+        var scaledInput: Bitmap? = null
+        var restoredSmall: Bitmap? = null
+        var finalBitmap: Bitmap? = null
         try {
             engine = engineFactory.create(backend)
             // Nếu job đã bị hủy trong lúc engine khởi tạo thì không chạy inference nữa.
             ensureActive()
 
             val startedNs = System.nanoTime()
-            val output = engine.restore(bitmap, task) { ensureActive() }
-            val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+            val workSize = if (maxWorkingDimension != null) {
+                computeWorkingSize(scaler.widthOf(bitmap), scaler.heightOf(bitmap), maxWorkingDimension)
+            } else {
+                null
+            }
+            val origWidth = if (workSize != null) scaler.widthOf(bitmap) else 0
+            val origHeight = if (workSize != null) scaler.heightOf(bitmap) else 0
 
+            val inputForEngine = if (workSize != null) {
+                scaler.scale(bitmap, workSize.first, workSize.second).also { scaledInput = it }
+            } else {
+                bitmap
+            }
+            ensureActive()
+
+            val output = engine.restore(inputForEngine, task) { ensureActive() }
             val resultBitmap = output.bitmap
                 ?: return@withContext Result.failure(
                     IllegalStateException("Engine trả về ảnh null."),
                 )
 
+            finalBitmap = if (workSize != null) {
+                restoredSmall = resultBitmap
+                ensureActive()
+                scaler.scale(resultBitmap, origWidth, origHeight)
+            } else {
+                resultBitmap
+            }
+            val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+
             Result.success(
                 RestorationOutcome(
-                    bitmap = resultBitmap,
+                    bitmap = finalBitmap,
                     backend = output.backend,
                     fallbackReason = output.fallbackReason,
                     elapsedMs = elapsedMs,
@@ -102,6 +146,8 @@ class RestorationRunner internal constructor(
                     gpuOpCount = output.gpuOpCount,
                     totalOpCount = output.totalOpCount,
                     gpuPercentage = output.gpuPercentage,
+                    workingWidth = workSize?.first,
+                    workingHeight = workSize?.second,
                 ),
             )
         } catch (cancellation: CancellationException) {
@@ -114,6 +160,12 @@ class RestorationRunner internal constructor(
             // GPU delegate có thể ném UnsatisfiedLinkError/NoClassDefFoundError.
             Result.failure(error)
         } finally {
+            scaledInput?.let { temp ->
+                if (temp !== bitmap && temp !== finalBitmap) scaler.recycle(temp)
+            }
+            restoredSmall?.let { temp ->
+                if (temp !== bitmap && temp !== finalBitmap) scaler.recycle(temp)
+            }
             if (engine != null) {
                 try {
                     engine.close()
@@ -122,6 +174,38 @@ class RestorationRunner internal constructor(
                 } catch (closeError: LinkageError) {
                     // Tương tự với lỗi native khi đóng GPU delegate.
                 }
+            }
+        }
+    }
+
+    internal interface BitmapScaler {
+        fun widthOf(bitmap: Bitmap): Int
+        fun heightOf(bitmap: Bitmap): Int
+        fun scale(bitmap: Bitmap, width: Int, height: Int): Bitmap
+        fun recycle(bitmap: Bitmap)
+    }
+
+    private object AndroidBitmapScaler : BitmapScaler {
+        override fun widthOf(bitmap: Bitmap): Int = bitmap.width
+        override fun heightOf(bitmap: Bitmap): Int = bitmap.height
+        override fun scale(bitmap: Bitmap, width: Int, height: Int): Bitmap =
+            Bitmap.createScaledBitmap(bitmap, width, height, true)
+        override fun recycle(bitmap: Bitmap) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    companion object {
+        const val OPTIMAL_MAX_WORKING_DIMENSION = 1024
+
+        internal fun computeWorkingSize(width: Int, height: Int, maxDimension: Int): Pair<Int, Int>? {
+            if (maxDimension <= 0 || width <= 0 || height <= 0) return null
+            val maxSide = maxOf(width, height)
+            if (maxSide <= maxDimension) return null
+            return if (width >= height) {
+                maxDimension to maxOf(1, (height * maxDimension.toDouble() / width).roundToInt())
+            } else {
+                maxOf(1, (width * maxDimension.toDouble() / height).roundToInt()) to maxDimension
             }
         }
     }

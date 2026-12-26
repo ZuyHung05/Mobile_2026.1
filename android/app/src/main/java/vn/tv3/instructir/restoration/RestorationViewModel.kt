@@ -26,6 +26,8 @@ data class RestorationUiState(
     val outputBitmap: Bitmap? = null,
     val task: RestorationEngine.Task = RestorationEngine.Task.DENOISING,
     val backend: RestorationEngine.Backend = RestorationEngine.Backend.AUTO,
+    val improveQualityResize: Boolean = false,
+    val workingSizeLabel: String? = null,
     val isRunning: Boolean = false,
     val cancelRequested: Boolean = false,
     val isSaving: Boolean = false,
@@ -111,6 +113,7 @@ class RestorationViewModel(
                 inputBitmap = bitmap,
                 task = suggestedTask ?: it.task,
                 outputBitmap = null,
+                workingSizeLabel = null,
                 elapsedMs = null,
                 actualBackend = null,
                 fallbackReason = null,
@@ -141,6 +144,11 @@ class RestorationViewModel(
     fun selectBackend(backend: RestorationEngine.Backend) {
         if (_uiState.value.isRunning) return
         _uiState.update { it.copy(backend = backend, errorMessage = null) }
+    }
+
+    fun setImproveQualityResize(enabled: Boolean) {
+        if (_uiState.value.isRunning) return
+        _uiState.update { it.copy(improveQualityResize = enabled, errorMessage = null) }
     }
 
     fun runRestore() {
@@ -174,6 +182,7 @@ class RestorationViewModel(
                     isRunning = true,
                     cancelRequested = false,
                     outputBitmap = null,
+                    workingSizeLabel = null,
                     elapsedMs = null,
                     actualBackend = null,
                     fallbackReason = null,
@@ -187,15 +196,26 @@ class RestorationViewModel(
                 )
             }
             try {
-                executor.restore(snapshot.backend, snapshot.task, snapshot.inputBitmap)
+                val maxWorkingDim = if (snapshot.improveQualityResize) {
+                    RestorationRunner.OPTIMAL_MAX_WORKING_DIMENSION
+                } else {
+                    null
+                }
+                executor.restore(snapshot.backend, snapshot.task, snapshot.inputBitmap, maxWorkingDim)
                     .fold(
                         onSuccess = { outcome ->
                             outputTask = snapshot.task
+                            val workLabel = if (outcome.workingWidth != null && outcome.workingHeight != null) {
+                                "${outcome.workingWidth}×${outcome.workingHeight}"
+                            } else {
+                                null
+                            }
                             _uiState.update {
                                 it.copy(
                                     isRunning = false,
                                     cancelRequested = false,
                                     outputBitmap = outcome.bitmap,
+                                    workingSizeLabel = workLabel,
                                     elapsedMs = outcome.elapsedMs,
                                     actualBackend = outcome.backend,
                                     fallbackReason = outcome.fallbackReason,

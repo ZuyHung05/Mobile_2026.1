@@ -32,13 +32,22 @@ class RestorationViewModelTest {
         private val suspendForever: Boolean = false,
     ) : RestoreExecutor {
         var calls = 0
+        var lastMaxWorkingDimension: Int? = -1
 
         override suspend fun restore(
             backend: RestorationEngine.Backend,
             task: RestorationEngine.Task,
             bitmap: Bitmap?,
+        ): Result<RestorationOutcome> = restore(backend, task, bitmap, null)
+
+        override suspend fun restore(
+            backend: RestorationEngine.Backend,
+            task: RestorationEngine.Task,
+            bitmap: Bitmap?,
+            maxWorkingDimension: Int?,
         ): Result<RestorationOutcome> {
             calls += 1
+            lastMaxWorkingDimension = maxWorkingDimension
             if (suspendForever) awaitCancellation()
             return result ?: Result.failure(IllegalStateException("no result configured"))
         }
@@ -274,9 +283,41 @@ class RestorationViewModelTest {
 
         viewModel.selectTask(RestorationEngine.Task.LOW_LIGHT)
         viewModel.selectBackend(RestorationEngine.Backend.GPU)
+        viewModel.setImproveQualityResize(true)
 
         assertEquals(RestorationEngine.Task.DENOISING, viewModel.uiState.value.task)
         assertEquals(RestorationEngine.Backend.AUTO, viewModel.uiState.value.backend)
+        assertFalse(viewModel.uiState.value.improveQualityResize)
+    }
+
+    @Test
+    fun improveQualityResize_defaultsOff_andPasses1024WhenEnabled() = runTest(dispatcher) {
+        val executor = FakeExecutor(
+            result = Result.success(
+                RestorationOutcome(
+                    bitmap = TestBitmaps.fake(),
+                    backend = RestorationEngine.Backend.GPU,
+                    fallbackReason = null,
+                    elapsedMs = 400L,
+                    workingWidth = 1024,
+                    workingHeight = 576,
+                ),
+            ),
+        )
+        val viewModel = RestorationViewModel(executor)
+        assertFalse(viewModel.uiState.value.improveQualityResize)
+        viewModel.onImageSelected(TestBitmaps.fake())
+
+        viewModel.runRestore()
+        advanceUntilIdle()
+        assertNull(executor.lastMaxWorkingDimension)
+
+        viewModel.setImproveQualityResize(true)
+        assertTrue(viewModel.uiState.value.improveQualityResize)
+        viewModel.runRestore()
+        advanceUntilIdle()
+        assertEquals(RestorationRunner.OPTIMAL_MAX_WORKING_DIMENSION, executor.lastMaxWorkingDimension)
+        assertEquals("1024×576", viewModel.uiState.value.workingSizeLabel)
     }
 
     @Test

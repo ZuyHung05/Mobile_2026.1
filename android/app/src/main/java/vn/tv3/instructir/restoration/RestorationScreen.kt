@@ -27,6 +27,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -87,6 +88,7 @@ fun RestorationRoute(modifier: Modifier = Modifier) {
         selectedTestAsset = selectedTestAsset,
         onTaskSelected = viewModel::selectTask,
         onBackendSelected = viewModel::selectBackend,
+        onImproveQualityResizeChanged = viewModel::setImproveQualityResize,
         onRun = viewModel::runRestore,
         onCancel = viewModel::cancel,
         onSave = viewModel::saveOutput,
@@ -117,6 +119,7 @@ fun RestorationScreen(
     selectedTestAsset: String?,
     onTaskSelected: (RestorationEngine.Task) -> Unit,
     onBackendSelected: (RestorationEngine.Backend) -> Unit,
+    onImproveQualityResizeChanged: (Boolean) -> Unit,
     onRun: () -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
@@ -178,6 +181,49 @@ fun RestorationScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Cải thiện chất lượng khôi phục",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "Thu nhỏ ảnh lớn về cạnh dài tối đa " +
+                                "${RestorationRunner.OPTIMAL_MAX_WORKING_DIMENSION} px để khớp vùng nhìn của mô hình, " +
+                                "khôi phục xong phóng lại đúng kích thước gốc.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.improveQualityResize,
+                        onCheckedChange = onImproveQualityResizeChanged,
+                        enabled = !state.isRunning,
+                    )
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "Lưu ý: Tùy chọn này có thể làm giảm độ nét/chất lượng chi tiết gốc của ảnh " +
+                            "do bước thu nhỏ rồi phóng to lại (nội suy), nhất là với chữ nhỏ hoặc vùng vốn sắc nét; " +
+                            "ảnh ≤ ${RestorationRunner.OPTIMAL_MAX_WORKING_DIMENSION} px giữ nguyên. Mặc định tắt.",
+                        modifier = Modifier.padding(10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                }
             }
         }
 
@@ -215,6 +261,8 @@ fun RestorationScreen(
         }
 
         StatusCard(state = state)
+
+        ModelLimitationsCard()
     }
 }
 
@@ -414,6 +462,12 @@ private fun StatusCard(state: RestorationUiState) {
                     label = "Kích thước ảnh",
                     value = state.sizeSummary ?: "${input.width}×${input.height} → —",
                 )
+                state.workingSizeLabel?.let { workSize ->
+                    InfoRow(
+                        label = "Xử lý trung gian",
+                        value = "$workSize → phóng về gốc",
+                    )
+                }
             }
 
             if (state.elapsedMs != null || state.actualBackend != null) {
@@ -446,6 +500,40 @@ private fun StatusCard(state: RestorationUiState) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelLimitationsCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Lưu ý về giới hạn của mô hình (InstructIR-7D)",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            val notes = listOf(
+                "• Lệch loại suy thoái (domain gap): Mô hình dùng trọng số pretrained gốc (không fine-tune), hiệu quả nhất với 5 suy thoái đúng tập huấn luyện (nhiễu hạt, vệt mưa mảnh, sương mù, mờ chuyển động, thiếu sáng). Các suy thoái khác như giọt nước đọng trên kính, chói/phản chiếu hoặc mờ lệch nét nặng sẽ khó xóa hết.",
+                "• Độ phân giải ảnh & cửa sổ 256×256: Mô hình luôn chia từng ô 256×256 để giữ đúng kích thước gốc khi ghép. Trên ảnh chụp camera rất lớn (2000–4000 px), mỗi ô chỉ thấy vùng rất nhỏ và vệt suy thoái lớn hơn nhiều so với tập ảnh chuẩn (~480–1280 px), nên hiệu quả giảm và chạy lâu hơn.",
+                "• Suy thoái hỗn hợp / chọn lệch tác vụ: Mỗi lượt chỉ áp dụng một embedding tác vụ cố định; ảnh bị nhiều suy thoái cùng lúc hoặc chọn sai tác vụ có thể ít cải thiện hoặc làm mịn nhẹ chi tiết.",
+                "• Giữ nguyên nội dung gốc: InstructIR-7D không phải mô hình sinh ảnh nên không tự vẽ lại chi tiết đã mất hoàn toàn do nén nặng hoặc tối/cháy sáng tuyệt đối.",
+            )
+            notes.forEach { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
             }
         }
     }

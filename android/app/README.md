@@ -146,7 +146,8 @@ APK debug chứa InstructIR cùng hai model YOLO và các thư viện native c�
      `partitionKnown = true`.
 5. Bấm **Lưu ảnh vào thư viện** để ghi PNG vào MediaStore:
    `Pictures/InstructIR/instructir_{task}_{yyyyMMdd_HHmmss}.png` (API 29+ không cần quyền).
-6. Nút **Hủy** dừng khôi phục ở điểm kiểm tra giữa các ô ảnh. App không hiển thị ảnh ghép dở và đóng engine trong `finally`.
+6. Tùy chọn **Cải thiện chất lượng khôi phục** (mặc định **tắt**): thu nhỏ ảnh lớn có cạnh dài `> 1024 px` về tối đa `1024 px` trước khi chạy `RestorationEngine` rồi phóng lại đúng kích thước gốc. Có cảnh báo ngay trên giao diện rằng bước nội suy thu/phóng có thể làm giảm độ nét chi tiết gốc.
+7. Nút **Hủy** dừng khôi phục ở điểm kiểm tra giữa các ô ảnh. App không hiển thị ảnh ghép dở và đóng engine trong `finally`.
 
 Lỗi (chưa chọn ảnh, engine init fail, restore fail...) hiển thị trong vùng lỗi của màn hình,
 app không crash.
@@ -194,6 +195,7 @@ thức phải đo trên điện thoại thật (nhóm C).
 
 ## 5. Ghi chú và hạn chế
 
+- **Giới hạn chất lượng của mô hình pretrained (InstructIR-7D):** do giữ nguyên trọng số gốc (không fine-tune) và chia ô cố định `256×256` để bảo toàn kích thước ảnh gốc, kết quả có thể ít cải thiện khi gặp *domain gap* (ví dụ giọt nước đọng trên kính khác với vệt mưa mảnh), ảnh chụp camera rất lớn (`2000–4000 px` so với tập test `~480–1280 px`), suy thoái hỗn hợp/chọn lệch tác vụ (mỗi lượt chỉ dùng 1 embedding cố định), hoặc vùng đã mất chi tiết hoàn toàn (mô hình không sinh ảnh mới). Các giới hạn này cũng được hiển thị ngay trong thẻ lưu ý của tab **Restoration**.
 - **GPU trên emulator thường không dùng được**: LiteRT GPU delegate báo
   `GPU delegate reports device unsupported`. Chọn `AUTO` sẽ fallback CPU và UI hiển thị đúng lý do,
   backend thực tế là **CPU** (fallback không được ghi nhận là GPU). Chọn `GPU` trực tiếp sẽ hiện lỗi
