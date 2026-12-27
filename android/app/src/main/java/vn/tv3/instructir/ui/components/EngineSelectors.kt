@@ -6,8 +6,15 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -47,13 +54,14 @@ fun TaskSelector(
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         RestorationEngine.Task.values().forEach { task ->
-            FilterChip(
+            StudioFilterChip(
+                label = task.displayName(),
                 selected = task == selected,
-                onClick = { onSelected(task) },
                 enabled = enabled,
-                label = { Text(task.displayName()) },
+                onClick = { onSelected(task) },
             )
         }
     }
@@ -74,12 +82,56 @@ fun BackendSelector(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         RestorationEngine.Backend.values().forEach { backend ->
-            FilterChip(
+            StudioFilterChip(
+                label = backend.displayName(),
                 selected = backend == selected,
-                onClick = { onSelected(backend) },
                 enabled = enabled,
-                label = { Text(backend.displayName()) },
+                onClick = { onSelected(backend) },
             )
         }
     }
+}
+
+@Composable
+internal fun StudioFilterChip(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilterChip(
+        modifier = modifier,
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        label = { Text(label, style = MaterialTheme.typography.labelLarge) },
+        leadingIcon = if (selected) {
+            {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        } else {
+            null
+        },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = enabled,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outlineVariant,
+            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+            borderWidth = 1.dp,
+            selectedBorderWidth = 1.dp,
+        ),
+    )
 }

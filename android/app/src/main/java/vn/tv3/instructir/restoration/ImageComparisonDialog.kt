@@ -1,6 +1,9 @@
 package vn.tv3.instructir.restoration
 
 import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +14,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,11 +28,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -58,31 +64,71 @@ internal data class ComparisonZoom(val scale: Float = 1f, val offset: Offset = O
 }
 
 @Composable
-internal fun ImageComparisonDialog(before: Bitmap, after: Bitmap?, initiallyAfter: Boolean, onDismiss: () -> Unit) {
+internal fun ImageComparisonDialog(
+    before: Bitmap,
+    after: Bitmap?,
+    initiallyAfter: Boolean,
+    onDismiss: () -> Unit,
+) {
     var showAfter by remember { mutableStateOf(initiallyAfter) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val imageSize = IntSize(before.width, before.height)
     var zoom by remember(viewport, imageSize) { mutableStateOf(ComparisonZoom()) }
     val bitmap = if (showAfter && after != null) after else before
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF070B12)) {
+            Column(
+                modifier = Modifier.safeDrawingPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    FilterChip(selected = !showAfter, onClick = { showAfter = false }, label = { Text("Trước") })
-                    FilterChip(
-                        selected = showAfter,
-                        enabled = after != null,
-                        onClick = { showAfter = true },
-                        label = { Text("Sau") },
-                    )
-                    TextButton(onClick = onDismiss) { Text("Đóng") }
+                    Surface(
+                        color = Color(0xFF151F33),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFF23314A)),
+                    ) {
+                        Row(modifier = Modifier.padding(3.dp)) {
+                            DialogSegmentTab(
+                                label = "Trước",
+                                selected = !showAfter,
+                                enabled = true,
+                                onClick = { showAfter = false },
+                            )
+                            DialogSegmentTab(
+                                label = "Sau",
+                                selected = showAfter,
+                                enabled = after != null,
+                                onClick = { showAfter = true },
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onDismiss,
+                        color = Color(0xFF151F33),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFF23314A)),
+                    ) {
+                        Text(
+                            text = "Đóng",
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFFF1F5F9),
+                        )
+                    }
                 }
+
                 Box(
-                    Modifier.fillMaxWidth().weight(1f).clipToBounds()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clipToBounds()
                         .onSizeChanged { viewport = it }
                         .pointerInput(viewport, imageSize) {
                             detectTransformGestures { centroid, pan, factor, _ ->
@@ -94,29 +140,95 @@ internal fun ImageComparisonDialog(before: Bitmap, after: Bitmap?, initiallyAfte
                         bitmap = bitmap.asImageBitmap(),
                         contentDescription = if (showAfter) "Ảnh sau khôi phục" else "Ảnh trước khôi phục",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                            scaleX = zoom.scale
-                            scaleY = zoom.scale
-                            translationX = zoom.offset.x
-                            translationY = zoom.offset.y
-                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = zoom.scale
+                                scaleY = zoom.scale
+                                translationX = zoom.offset.x
+                                translationY = zoom.offset.y
+                            },
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(
-                        enabled = zoom.scale > 1f,
-                        onClick = { zoom = zoom.transform(viewport, imageSize, 0.5f) },
-                    ) { Text("Thu nhỏ") }
-                    TextButton(onClick = { zoom = ComparisonZoom() }) {
-                        Text("Vừa màn hình")
+
+                Surface(
+                    color = Color(0xFF11192A),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, Color(0xFF23314A)),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            TextButton(
+                                enabled = zoom.scale > 1f,
+                                onClick = { zoom = zoom.transform(viewport, imageSize, 0.5f) },
+                            ) {
+                                Text("Thu nhỏ", color = if (zoom.scale > 1f) Color(0xFF2DD4BF) else Color(0xFF475569))
+                            }
+                            TextButton(onClick = { zoom = ComparisonZoom() }) {
+                                Text("Vừa màn hình", color = Color(0xFFF1F5F9))
+                            }
+                            TextButton(
+                                enabled = zoom.scale < 8f,
+                                onClick = { zoom = zoom.transform(viewport, imageSize, 2f) },
+                            ) {
+                                Text("Phóng to", color = if (zoom.scale < 8f) Color(0xFF2DD4BF) else Color(0xFF475569))
+                            }
+                        }
+                        Text(
+                            text = "${(zoom.scale * 100).roundToInt()}% so với khung",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = Color(0xFF94A3B8),
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
                     }
-                    TextButton(
-                        enabled = zoom.scale < 8f,
-                        onClick = { zoom = zoom.transform(viewport, imageSize, 2f) },
-                    ) { Text("Phóng to") }
                 }
-                Text("${(zoom.scale * 100).roundToInt()}% so với khung", Modifier.padding(bottom = 8.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun DialogSegmentTab(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) Color(0xFF2DD4BF) else Color.Transparent,
+        animationSpec = tween(150),
+        label = "dialogTabBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            !enabled -> Color(0xFF475569)
+            selected -> Color(0xFF042F2E)
+            else -> Color(0xFFCBD5E1)
+        },
+        animationSpec = tween(150),
+        label = "dialogTabFg",
+    )
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        color = bg,
+        shape = RoundedCornerShape(9.dp),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+        )
     }
 }
