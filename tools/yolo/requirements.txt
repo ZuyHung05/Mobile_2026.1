@@ -1,0 +1,19 @@
+# TV2 YOLO export, baseline comparison, dataset prep & pycocotools reference verification.
+# Tested with Python 3.12 via:
+#   uv venv --python 3.12 .venv
+#   uv pip install --python .venv/Scripts/python.exe -r tools/yolo/requirements.txt
+ultralytics>=8.3.0,<8.4.0
+tensorflow>=2.18.0,<2.20.0
+tf-keras>=2.18.0,<2.20.0
+onnx>=1.16.0
+onnx2tf>=1.22.3,<1.27.0
+onnx-graphsurgeon>=0.5.2
+onnxslim>=0.1.71
+onnxruntime>=1.18.0
+sng4onnx>=1.0.4
+ai-edge-litert>=1.0.1; sys_platform != "win32"
+numpy>=1.26.0,<2.2.0
+pillow>=10.4.0
+opencv-python-headless>=4.10.0
+pycocotools>=2.0.8
+requests>=2.32.0

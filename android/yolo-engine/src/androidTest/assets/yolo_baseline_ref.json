@@ -1,0 +1,143 @@
+{
+  "deblurring_full_input.png": {
+    "width": 1280,
+    "height": 720,
+    "detections": [
+      {
+        "class_id": 2,
+        "confidence": 0.92566,
+        "box": [
+          93.22,
+          215.66,
+          693.24,
+          660.43
+        ]
+      },
+      {
+        "class_id": 2,
+        "confidence": 0.82436,
+        "box": [
+          0.25,
+          203.25,
+          113.99,
+          310.83
+        ]
+      },
+      {
+        "class_id": 2,
+        "confidence": 0.74198,
+        "box": [
+          572.07,
+          178.53,
+          854.61,
+          412.39
+        ]
+      }
+    ],
+    "segmentations": [
+      {
+        "class_id": 2,
+        "confidence": 0.92701,
+        "box": [
+          100.97,
+          208.33,
+          690.76,
+          664.6
+        ],
+        "mask_foreground_pixels": 205837
+      },
+      {
+        "class_id": 2,
+        "confidence": 0.71516,
+        "box": [
+          0.16,
+          201.89,
+          113.42,
+          309.66
+        ],
+        "mask_foreground_pixels": 9926
+      },
+      {
+        "class_id": 2,
+        "confidence": 0.62477,
+        "box": [
+          557.15,
+          149.92,
+          892.39,
+          414.74
+        ],
+        "mask_foreground_pixels": 48647
+      }
+    ]
+  },
+  "dehazing_full_input.png": {
+    "width": 548,
+    "height": 412,
+    "detections": [],
+    "segmentations": []
+  },
+  "denoising_full_input.png": {
+    "width": 240,
+    "height": 240,
+    "detections": [],
+    "segmentations": []
+  },
+  "deraining_full_input.png": {
+    "width": 481,
+    "height": 321,
+    "detections": [
+      {
+        "class_id": 14,
+        "confidence": 0.72359,
+        "box": [
+          115.16,
+          115.42,
+          309.46,
+          229.32
+        ]
+      }
+    ],
+    "segmentations": [
+      {
+        "class_id": 14,
+        "confidence": 0.60507,
+        "box": [
+          119.98,
+          116.74,
+          309.0,
+          218.05
+        ],
+        "mask_foreground_pixels": 4395
+      }
+    ]
+  },
+  "low_light_full_input.png": {
+    "width": 600,
+    "height": 400,
+    "detections": [
+      {
+        "class_id": 58,
+        "confidence": 0.58241,
+        "box": [
+          292.32,
+          117.87,
+          358.73,
+          217.43
+        ]
+      }
+    ],
+    "segmentations": [
+      {
+        "class_id": 58,
+        "confidence": 0.45309,
+        "box": [
+          291.79,
+          117.89,
+          357.4,
+          218.75
+        ],
+        "mask_foreground_pixels": 3933
+      }
+    ]
+  }
+}
