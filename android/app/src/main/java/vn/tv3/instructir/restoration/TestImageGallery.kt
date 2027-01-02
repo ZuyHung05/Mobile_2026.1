@@ -1,29 +1,27 @@
 package vn.tv3.instructir.restoration
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,176 +32,168 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import vn.tv3.instructir.ui.components.StudioIcons
+import vn.tv3.instructir.ui.components.viLabel
+import vn.tv3.instructir.ui.theme.AppShapes
+import vn.tv3.instructir.ui.theme.AppTheme
 
 @Composable
 internal fun rememberTestImages(): List<TestImage> {
     val context = LocalContext.current
-    var images by remember(context) { mutableStateOf(emptyList<TestImage>()) }
+    var images by remember(context) { mutableStateOf(TestImageRepository.peekCached()) }
     LaunchedEffect(context) {
-        images = TestImageRepository.list(context)
+        if (images.isEmpty()) {
+            images = TestImageRepository.list(context)
+        }
     }
     return images
 }
 
 /**
- * Gallery ảnh test đóng gói: lưới 3 cột đều chiều rộng, hiển thị trọn vẹn 5 ảnh
- * không cần vuốt ngang và không bị khoảng trống lệch bên phải.
+ * Horizontal thumbnail strip for bundled sample images (72dp rounded square tiles).
  */
 @Composable
-fun TestImageGallery(
+fun SampleImageList(
     images: List<TestImage>,
     selectedAssetPath: String?,
     enabled: Boolean,
     onSelected: (TestImage) -> Unit,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
-    Column(
+    LazyRow(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = contentPadding,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        images.chunked(3).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                rowItems.forEach { image ->
-                    TestImageTile(
-                        image = image,
-                        selected = image.assetPath == selectedAssetPath,
-                        enabled = enabled,
-                        onClick = { onSelected(image) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                repeat(3 - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-            }
+        items(items = images, key = { it.assetPath }) { image ->
+            SampleImageTile(
+                image = image,
+                selected = image.assetPath == selectedAssetPath,
+                enabled = enabled,
+                onClick = { onSelected(image) },
+            )
         }
     }
 }
 
 @Composable
-private fun TestImageTile(
+private fun SampleImageTile(
     image: TestImage,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var thumbnail by remember(context, image.assetPath) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(context, image.assetPath) {
-        thumbnail = TestImageRepository.loadThumbnail(context, image)?.asImageBitmap()
+    val colors = AppTheme.colors
+    val haptic = LocalHapticFeedback.current
+    var thumbnail by remember(context, image.assetPath) {
+        mutableStateOf(TestImageRepository.peekCachedThumbnail(image.assetPath)?.asImageBitmap())
     }
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.outlineVariant
-        },
-        animationSpec = tween(160),
-        label = "tileBorder",
+    LaunchedEffect(context, image.assetPath) {
+        if (thumbnail == null) {
+            thumbnail = TestImageRepository.loadThumbnail(context, image)?.asImageBitmap()
+        }
+    }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.95f else 1f,
+        animationSpec = tween(140),
+        label = "sampleThumbScale",
     )
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        animationSpec = tween(160),
-        label = "tileContainer",
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.primary else colors.borderSubtle,
+        animationSpec = tween(180),
+        label = "sampleThumbBorder",
     )
 
-    Card(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
-        colors = CardDefaults.cardColors(
-            containerColor = containerColor,
-            contentColor = if (selected) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    Column(
+        modifier = Modifier
+            .width(74.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(AppShapes.thumbnail)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
+            )
+            .semantics { this.selected = selected },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(AppShapes.thumbnail)
+                .background(colors.imageCanvas)
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = borderColor,
+                    shape = AppShapes.thumbnail,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(76.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center,
-            ) {
-                thumbnail?.let { bitmap ->
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = "Ảnh test ${image.fileName}",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                Surface(
-                    color = Color(0xB3070B12),
-                    shape = RoundedCornerShape(6.dp),
+            thumbnail?.let { bitmap ->
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "Ảnh mẫu ${image.suggestedTask?.viLabel() ?: image.fileName}",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (selected) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(4.dp),
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(20.dp)
+                        .clip(AppShapes.circle)
+                        .background(colors.primaryButton),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = image.sizeLabel,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = Color(0xFFF1F5F9),
-                        maxLines = 1,
+                    Icon(
+                        imageVector = StudioIcons.Check,
+                        contentDescription = "Đang chọn",
+                        tint = colors.onPrimaryButton,
+                        modifier = Modifier.size(12.dp),
                     )
-                }
-                if (selected) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(5.dp)
-                            .size(20.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(13.dp),
-                            )
-                        }
-                    }
                 }
             }
-            Text(
-                text = image.fileName,
-                modifier = Modifier.padding(horizontal = 2.dp),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
+        Text(
+            text = image.suggestedTask?.viLabel() ?: image.fileName,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = if (selected) colors.textPrimary else colors.textSecondary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

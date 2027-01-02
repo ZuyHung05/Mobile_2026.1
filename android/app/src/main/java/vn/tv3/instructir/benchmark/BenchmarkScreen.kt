@@ -1,50 +1,73 @@
 package vn.tv3.instructir.benchmark
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.util.Locale
 import vn.tv1.restoration.RestorationEngine
+import vn.tv3.instructir.restoration.SampleImageList
 import vn.tv3.instructir.restoration.TestImage
-import vn.tv3.instructir.restoration.TestImageGallery
 import vn.tv3.instructir.restoration.TestImageRepository
-import vn.tv3.instructir.ui.components.StudioCallout
-import vn.tv3.instructir.ui.components.StudioCard
-import vn.tv3.instructir.ui.components.StudioKeyValueRow
-import vn.tv3.instructir.ui.components.StudioMetricTile
-import vn.tv3.instructir.ui.components.StudioOutlinedButton
-import vn.tv3.instructir.ui.components.StudioPillBadge
-import vn.tv3.instructir.ui.components.StudioPrimaryButton
-import vn.tv3.instructir.ui.components.TaskSelector
+import vn.tv3.instructir.ui.components.AppCallout
+import vn.tv3.instructir.ui.components.AppKeyValueRow
+import vn.tv3.instructir.ui.components.AppProgressBar
+import vn.tv3.instructir.ui.components.AppSurfaceCard
+import vn.tv3.instructir.ui.components.AppTopBar
+import vn.tv3.instructir.ui.components.ErrorState
+import vn.tv3.instructir.ui.components.MetricCard
+import vn.tv3.instructir.ui.components.ModelBadge
+import vn.tv3.instructir.ui.components.PrimaryActionButton
+import vn.tv3.instructir.ui.components.RestorationToolSelector
+import vn.tv3.instructir.ui.components.SecondaryActionButton
+import vn.tv3.instructir.ui.components.StudioIcons
 import vn.tv3.instructir.ui.components.displayName
+import vn.tv3.instructir.ui.components.viLabel
+import vn.tv3.instructir.ui.theme.AppShapes
+import vn.tv3.instructir.ui.theme.AppSpacing
+import vn.tv3.instructir.ui.theme.AppTheme
 
 /**
- * Entry point tab Benchmark: tạo ViewModel gắn Context, nạp gallery ảnh test đóng gói,
- * collect StateFlow. Mọi phép đo chạy trong [BenchmarkRunner] trên worker thread.
+ * Entry point for the Benchmark tab. All runs execute on a worker thread inside [BenchmarkRunner].
  */
 @Composable
 fun BenchmarkRoute(modifier: Modifier = Modifier) {
@@ -68,8 +91,7 @@ fun BenchmarkRoute(modifier: Modifier = Modifier) {
 }
 
 /**
- * Màn hình Benchmark với **3 kịch bản độc lập** và AUTO: Full GPU / Hybrid / CPU-only / AUTO.
- * Mỗi kịch bản có nút chạy riêng và thẻ kết quả riêng; chỉ một kịch bản chạy tại một thời điểm.
+ * Minimalist developer-tool Benchmark screen for Full GPU, Hybrid, CPU-only, and AUTO scenarios.
  */
 @Composable
 fun BenchmarkScreen(
@@ -80,38 +102,33 @@ fun BenchmarkScreen(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val colors = AppTheme.colors
+    val measuredEntries = remember(state.scenarioStates) {
+        BenchmarkScenario.displayOrder.mapNotNull { scenario ->
+            val st = state.scenarioState(scenario)
+            val result = st.result
+            if (st.status == ScenarioStatus.SUCCESS && result != null) {
+                scenario to result
+            } else {
+                null
+            }
+        }.sortedBy { it.second.averageMs }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(colors.background)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = AppSpacing.screenHorizontal)
+            .padding(top = AppSpacing.md, bottom = AppSpacing.xl),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.lg),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Benchmark",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                StudioPillBadge(
-                    text = "5 warm-up + 50 đo",
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = "Đo Full GPU, Hybrid, CPU-only hoặc AUTO. Engine khởi tạo một lần trước khi đo " +
-                    "(init không cộng vào latency) → warm-up 5 lần → đo 50 lần → trung bình các lượt đo " +
-                    "end-to-end trong engine.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        AppTopBar(
+            title = "Benchmark",
+            badgeText = "5 warm-up + 50 đo",
+            subtitle = "Đo độ trễ end-to-end trên thiết bị",
+        )
 
         ConfigCard(
             state = state,
@@ -120,37 +137,52 @@ fun BenchmarkScreen(
         )
 
         state.errorMessage?.let { message ->
-            ErrorNotice(message = message)
+            ErrorState(message = message)
         }
 
         state.infoMessage?.let { message ->
-            StudioCallout(
+            AppCallout(
                 body = message,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f),
+                containerColor = colors.surfaceElevated,
+                contentColor = colors.textPrimary,
+                icon = StudioIcons.InfoCircle,
             )
         }
 
-        BenchmarkScenario.displayOrder.forEach { scenario ->
-            val scenarioState = state.scenarioState(scenario)
-            val isRunning = state.runningScenario == scenario
-            ScenarioCard(
-                scenario = scenario,
-                scenarioState = scenarioState,
-                isRunning = isRunning,
-                cancelRequested = state.cancelRequested,
-                progressCompleted = if (isRunning) state.progressCompleted else 0,
-                progressTotal = if (isRunning) state.progressTotal else 0,
-                progressLabel = if (isRunning) {
-                    state.progressLabel ?: "Đang khởi tạo engine…"
-                } else {
-                    null
-                },
-                canRun = state.canRunScenario(scenario),
-                onRun = { onRunScenario(scenario) },
-                onCancel = onCancel,
+        AnimatedVisibility(
+            visible = measuredEntries.isNotEmpty(),
+            enter = expandVertically(tween(220)) + fadeIn(tween(200)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(140)),
+        ) {
+            BenchmarkComparisonSummaryCard(entries = measuredEntries)
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "Kịch bản đo hiệu năng",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
             )
+            BenchmarkScenario.displayOrder.forEach { scenario ->
+                val scenarioState = state.scenarioState(scenario)
+                val isRunning = state.runningScenario == scenario
+                ScenarioCard(
+                    scenario = scenario,
+                    scenarioState = scenarioState,
+                    isRunning = isRunning,
+                    cancelRequested = state.cancelRequested,
+                    progressCompleted = if (isRunning) state.progressCompleted else 0,
+                    progressTotal = if (isRunning) state.progressTotal else 0,
+                    progressLabel = if (isRunning) {
+                        state.progressLabel ?: "Đang khởi tạo engine…"
+                    } else {
+                        null
+                    },
+                    canRun = state.canRunScenario(scenario),
+                    onRun = { onRunScenario(scenario) },
+                    onCancel = onCancel,
+                )
+            }
         }
     }
 }
@@ -161,33 +193,28 @@ private fun ConfigCard(
     onTaskSelected: (RestorationEngine.Task) -> Unit,
     onImageSelected: (TestImage) -> Unit,
 ) {
-    StudioCard {
-        Text("Cấu hình đo", style = MaterialTheme.typography.titleMedium)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Task", style = MaterialTheme.typography.titleSmall)
-            TaskSelector(
-                selected = state.task,
-                onSelected = onTaskSelected,
-                enabled = !state.isRunning,
-            )
-            Text(
-                text = "Backend cố định theo từng kịch bản: Full GPU → GPU, Hybrid → GPU " +
-                    "(tự phân loại Hybrid/Full GPU sau khi đo), CPU-only → CPU, AUTO → thử GPU rồi chuyển sang CPU nếu cần.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-        Text("Ảnh test (kích thước)", style = MaterialTheme.typography.titleSmall)
+    val colors = AppTheme.colors
+    AppSurfaceCard {
+        Text(
+            text = "Cấu hình đo",
+            style = MaterialTheme.typography.titleMedium,
+            color = colors.textPrimary,
+        )
+        RestorationToolSelector(
+            selected = state.task,
+            onSelected = onTaskSelected,
+            enabled = !state.isRunning,
+            showDescription = false,
+        )
+        HorizontalDivider(color = colors.borderSubtle)
         if (state.testImages.isEmpty()) {
             Text(
-                text = "Đang tải danh sách ảnh test…",
+                text = "Đang tải danh sách ảnh mẫu…",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.textSecondary,
             )
         } else {
-            TestImageGallery(
+            SampleImageList(
                 images = state.testImages,
                 selectedAssetPath = state.selectedImage?.assetPath,
                 enabled = !state.isRunning,
@@ -198,21 +225,152 @@ private fun ConfigCard(
             val patchInfo = if (image.width > BenchmarkOutcome.PATCH_SIZE ||
                 image.height > BenchmarkOutcome.PATCH_SIZE
             ) {
-                "nhiều patch (engine chia/ghép ảnh)"
+                "nhiều patch"
             } else {
-                "một patch 256×256"
+                "1 patch"
             }
-            StudioCallout(
-                body = "Ảnh đo: ${image.fileName} · ${image.sizeLabel} · $patchInfo\nTask đang chọn: ${state.task.displayName()}",
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                borderColor = MaterialTheme.colorScheme.outlineVariant,
+            Text(
+                text = "${image.fileName} · ${image.sizeLabel} · $patchInfo · ${state.task.viLabel()}",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
 }
 
-/** Một kịch bản = nút chạy riêng + thẻ kết quả riêng. */
+/** Clean horizontal bar comparison chart across all completed scenarios. */
+@Composable
+private fun BenchmarkComparisonSummaryCard(
+    entries: List<Pair<BenchmarkScenario, BenchmarkResultUi>>,
+) {
+    val colors = AppTheme.colors
+    val fastestMs = entries.firstOrNull()?.second?.averageMs ?: 0.0
+    val slowestMs = entries.lastOrNull()?.second?.averageMs ?: 0.0
+    val maxMs = slowestMs.coerceAtLeast(1.0)
+    val canShowSpeedup = entries.size >= 2 && fastestMs > 0.0 && slowestMs > fastestMs
+
+    AppSurfaceCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "So sánh tốc độ",
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.textPrimary,
+            )
+            ModelBadge(
+                text = "${entries.size} kịch bản",
+                containerColor = colors.primarySubtle,
+                contentColor = colors.primary,
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            entries.forEachIndexed { index, (scenario, result) ->
+                val isFastest = index == 0
+                val fraction = (result.averageMs / maxMs).toFloat().coerceIn(0.06f, 1f)
+                val animatedFraction by animateFloatAsState(
+                    targetValue = fraction,
+                    animationSpec = tween(250),
+                    label = "benchBar_${scenario.name}",
+                )
+                val badgeLabel = if (
+                    result.actualBackend == RestorationEngine.Backend.CPU &&
+                    result.deviceLabel.contains("Emulator", ignoreCase = true)
+                ) {
+                    result.deviceLabel
+                } else {
+                    result.partitionLabel
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = scenario.label,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            ModelBadge(
+                                text = badgeLabel,
+                                containerColor = if (isFastest) {
+                                    colors.primarySubtle
+                                } else {
+                                    colors.surfaceElevated
+                                },
+                                contentColor = if (isFastest) {
+                                    colors.primary
+                                } else {
+                                    colors.textSecondary
+                                },
+                            )
+                            if (isFastest && canShowSpeedup) {
+                                val speedup = slowestMs / fastestMs
+                                ModelBadge(
+                                    text = String.format(Locale.US, "%.1f× nhanh hơn", speedup),
+                                    containerColor = colors.successContainer,
+                                    contentColor = colors.onSuccessContainer,
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${result.averageLabel} ms",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = if (isFastest) colors.primary else colors.textPrimary,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(AppShapes.badge)
+                            .background(colors.surfaceElevated),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(animatedFraction)
+                                .fillMaxHeight()
+                                .clip(AppShapes.badge)
+                                .background(
+                                    if (isFastest) colors.primary else colors.success,
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun BenchmarkScenario.shortSummary(): String = when (this) {
+    BenchmarkScenario.FULL_GPU -> "Yêu cầu chạy toàn bộ trên GPU delegate (không fallback CPU)."
+    BenchmarkScenario.HYBRID -> "Đo phân vùng GPU/CPU thực tế do delegate tự quyết định."
+    BenchmarkScenario.CPU_ONLY -> "Chạy hoàn toàn trên CPU để làm mốc đối chiếu."
+    BenchmarkScenario.AUTO -> "Ưu tiên GPU, tự chuyển sang CPU nếu GPU gặp lỗi."
+}
+
 @Composable
 private fun ScenarioCard(
     scenario: BenchmarkScenario,
@@ -226,7 +384,15 @@ private fun ScenarioCard(
     onRun: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    StudioCard {
+    val colors = AppTheme.colors
+    var showMethodology by rememberSaveable(scenario.name) { mutableStateOf(false) }
+    val methodChevron by animateFloatAsState(
+        targetValue = if (showMethodology) 180f else 0f,
+        animationSpec = tween(180),
+        label = "methodChevron_${scenario.name}",
+    )
+
+    AppSurfaceCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -235,48 +401,92 @@ private fun ScenarioCard(
             Text(
                 text = scenario.label,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
                 modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            ModelBadge(
+                text = scenario.requestedBackend.name,
+                containerColor = colors.surfaceElevated,
+                contentColor = colors.textSecondary,
             )
             ScenarioStatusBadge(status = scenarioState.status)
         }
+
         Text(
-            text = scenario.description,
+            text = scenario.shortSummary(),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.textSecondary,
         )
-        Text(
-            text = "Backend yêu cầu: ${scenario.requestedBackend.name}" +
-                if (scenario == BenchmarkScenario.HYBRID) {
-                    " (kết quả tự phân loại Hybrid/Full GPU/UNKNOWN)"
-                } else {
-                    ""
-                },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+
+        Row(
+            modifier = Modifier
+                .clip(AppShapes.control)
+                .clickable { showMethodology = !showMethodology }
+                .heightIn(min = 34.dp)
+                .padding(end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = if (showMethodology) "Ẩn chi tiết cách đo" else "Chi tiết cách đo",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.primary,
+            )
+            Icon(
+                imageVector = StudioIcons.ChevronDown,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier
+                    .size(16.dp)
+                    .rotate(methodChevron),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showMethodology,
+            enter = expandVertically(tween(180)) + fadeIn(tween(150)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(100)),
+        ) {
+            Text(
+                text = scenario.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            StudioPrimaryButton(
-                text = when {
-                    isRunning -> "Đang chạy…"
-                    scenarioState.status == ScenarioStatus.SUCCESS ->
-                        "Chạy lại ${scenario.label}"
-                    else -> "Chạy ${scenario.label}"
-                },
-                onClick = onRun,
-                enabled = canRun,
-                modifier = Modifier.weight(1f),
-            )
+            if (scenarioState.status == ScenarioStatus.SUCCESS && !isRunning) {
+                SecondaryActionButton(
+                    text = "Chạy lại ${scenario.label}",
+                    onClick = onRun,
+                    enabled = canRun,
+                    leadingIcon = StudioIcons.Play,
+                    modifier = Modifier.weight(1f),
+                    height = 50.dp,
+                )
+            } else {
+                PrimaryActionButton(
+                    text = if (isRunning) "Đang đo ${scenario.label}…" else "Chạy ${scenario.label}",
+                    onClick = onRun,
+                    enabled = canRun,
+                    loading = isRunning,
+                    leadingIcon = StudioIcons.Play,
+                    modifier = Modifier.weight(1f),
+                    height = 50.dp,
+                )
+            }
             if (isRunning) {
-                StudioOutlinedButton(
+                SecondaryActionButton(
                     text = if (cancelRequested) "Đang hủy…" else "Hủy",
                     onClick = onCancel,
                     enabled = !cancelRequested,
-                    modifier = Modifier.height(52.dp),
+                    height = 50.dp,
                 )
             }
         }
@@ -292,70 +502,79 @@ private fun ScenarioCard(
                 animationSpec = tween(200),
                 label = "benchProgress",
             )
-            if (progressTotal > 0) {
-                LinearProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(50)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            AppProgressBar(
+                progress = if (progressTotal > 0) animatedProgress else null,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = progressLabel ?: "Đang khởi tạo engine…",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.textPrimary,
                 )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(50)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                )
+                if (progressTotal > 0) {
+                    Text(
+                        text = "${(targetProgress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = colors.primary,
+                    )
+                }
             }
             Text(
-                text = progressLabel ?: "Đang khởi tạo engine…",
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFeatureSettings = "tnum",
-                ),
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = "Engine được tạo một lần trước khi đo và đóng sau lượt cuối. " +
-                    "Hủy có hiệu lực sau lượt restore đang chạy.",
+                text = "Hủy có hiệu lực sau lượt restore đang chạy.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.textTertiary,
             )
         }
 
         scenarioState.errorMessage?.let { message ->
-            ErrorNotice(message = message)
+            ErrorState(message = message)
         }
 
         when (scenarioState.status) {
             ScenarioStatus.SUCCESS -> {
                 scenarioState.hybridResultNotice?.let { notice ->
-                    HybridConclusionNotice(notice = notice)
+                    AppCallout(
+                        title = "Kết luận Hybrid",
+                        body = notice,
+                        containerColor = colors.surfaceElevated,
+                        contentColor = colors.textPrimary,
+                        icon = StudioIcons.InfoCircle,
+                    )
                 }
                 scenarioState.result?.let { result ->
                     ResultDetails(result = result, scenario = scenario)
                 }
             }
 
-            ScenarioStatus.PENDING -> PendingNotice(
-                reason = scenarioState.pendingReason
-                    ?: "Chưa có số liệu xác minh cho kịch bản này.",
+            ScenarioStatus.PENDING -> AppCallout(
+                title = "PENDING — chưa có số liệu",
+                body = "Không điền số khi chưa xác minh trên cấu hình này.\nLý do: " +
+                    (scenarioState.pendingReason ?: "Chưa có số liệu xác minh cho kịch bản này."),
+                containerColor = colors.warningContainer,
+                contentColor = colors.onWarningContainer,
+                icon = StudioIcons.InfoCircle,
             )
 
             ScenarioStatus.IDLE -> Text(
-                text = "Chưa chạy — bấm \"Chạy ${scenario.label}\" để đo.",
+                text = "Chưa đo — bấm nút phía trên để bắt đầu.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.textTertiary,
             )
 
             ScenarioStatus.ERROR -> Text(
                 text = "Lần chạy này không có số liệu trung bình.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.textTertiary,
             )
 
             ScenarioStatus.RUNNING -> Unit
@@ -365,96 +584,104 @@ private fun ScenarioCard(
 
 @Composable
 private fun ResultDetails(result: BenchmarkResultUi, scenario: BenchmarkScenario) {
-    val colorScheme = MaterialTheme.colorScheme
-    HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.6f))
+    val colors = AppTheme.colors
+    var showTechDetails by rememberSaveable(scenario.name) { mutableStateOf(false) }
+    val techChevron by animateFloatAsState(
+        targetValue = if (showTechDetails) 180f else 0f,
+        animationSpec = tween(180),
+        label = "techChevron_${scenario.name}",
+    )
 
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = "Trung bình (ms): ${result.averageLabel}",
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontFeatureSettings = "tnum",
-            ),
-            fontWeight = FontWeight.SemiBold,
-            color = colorScheme.primary,
-        )
-        Text(
-            text = result.latencyLabel,
-            style = MaterialTheme.typography.bodySmall,
-            color = colorScheme.onSurfaceVariant,
-        )
+    HorizontalDivider(color = colors.borderSubtle)
+
+    // Prominent tabular latency readout
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = result.averageLabel,
+                    style = MaterialTheme.typography.displaySmall,
+                    color = colors.primary,
+                )
+                Text(
+                    text = "ms",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            Text(
+                text = if (result.isMultiPatch) {
+                    "Trung bình · nhiều patch · end-to-end"
+                } else {
+                    "Trung bình · end-to-end"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+        }
+        val fps = if (result.averageMs > 0.0) 1000.0 / result.averageMs else 0.0
+        if (fps > 0.0) {
+            ModelBadge(
+                text = String.format(Locale.US, "%.2f FPS", fps),
+                containerColor = colors.surfaceElevated,
+                contentColor = colors.textPrimary,
+            )
+        }
     }
 
-    if (result.isMultiPatch) {
-        StudioCallout(
-            body = "Ảnh nhiều patch (${result.imageWidth}×${result.imageHeight} > " +
-                "${BenchmarkOutcome.PATCH_SIZE}×${BenchmarkOutcome.PATCH_SIZE}): " +
-                "số liệu là end-to-end latency, không phải latency inference thuần.",
-            containerColor = colorScheme.secondaryContainer,
-            contentColor = colorScheme.onSecondaryContainer,
-            borderColor = colorScheme.secondary.copy(alpha = 0.22f),
-        )
-    }
-
-    // Thanh phân vùng GPU/CPU trực quan khi có số node thật
+    // GPU/CPU partition indicator when real op counts exist
     if (result.partitionKnown && result.totalOpCount > 0 && result.gpuOpCount in 0..result.totalOpCount) {
         val ratio = (result.gpuOpCount.toFloat() / result.totalOpCount.toFloat()).coerceIn(0f, 1f)
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Phân vùng GPU/CPU: ${result.partitionDetailLabel}",
+                    text = result.partitionDetailLabel,
                     style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = FontWeight.Medium,
                         fontFeatureSettings = "tnum",
                     ),
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
+                    color = colors.textPrimary,
+                    modifier = Modifier.weight(1f),
                 )
-                StudioPillBadge(
+                ModelBadge(
                     text = result.partitionLabel,
-                    containerColor = if (result.fullGpu) {
-                        colorScheme.primaryContainer
-                    } else {
-                        colorScheme.surfaceContainerHigh
-                    },
-                    contentColor = if (result.fullGpu) {
-                        colorScheme.onPrimaryContainer
-                    } else {
-                        colorScheme.onSurfaceVariant
-                    },
+                    containerColor = if (result.fullGpu) colors.successContainer else colors.surfaceElevated,
+                    contentColor = if (result.fullGpu) colors.onSuccessContainer else colors.textSecondary,
                 )
             }
-            LinearProgressIndicator(
-                progress = { ratio },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(50)),
-                color = colorScheme.primary,
-                trackColor = colorScheme.surfaceContainerHighest,
-            )
-            StudioKeyValueRow(
+            AppProgressBar(progress = ratio, height = 6.dp)
+            AppKeyValueRow(
                 label = "Số node CPU",
                 value = (result.totalOpCount - result.gpuOpCount).toString(),
             )
         }
     } else {
-        StudioKeyValueRow("Nhãn phân vùng", result.partitionLabel)
-        StudioKeyValueRow("Phân vùng GPU/CPU", result.partitionDetailLabel)
+        AppKeyValueRow("Phân vùng", result.partitionLabel)
     }
 
+    // Clean 2×2 core metric grid
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        StudioMetricTile(
-            label = "Số lượt đo",
-            value = "${result.measuredRuns} (+ ${result.warmupRuns} warm-up)",
+        MetricCard(
+            label = "Min / trung vị / max",
+            value = "${result.minMs} / ${result.medianLabel} / ${result.maxMs} ms",
             modifier = Modifier.weight(1f),
         )
-        StudioMetricTile(
+        MetricCard(
             label = "Khởi tạo engine",
             value = "${result.engineInitMs} ms",
             modifier = Modifier.weight(1f),
@@ -464,133 +691,123 @@ private fun ResultDetails(result: BenchmarkResultUi, scenario: BenchmarkScenario
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        StudioMetricTile(
-            label = "Thiết bị",
-            value = result.deviceModel,
-            modifier = Modifier.weight(1f),
-        )
-        StudioMetricTile(
+        MetricCard(
             label = "Backend thực tế",
             value = result.actualBackend.displayName(),
             modifier = Modifier.weight(1f),
         )
+        MetricCard(
+            label = "Thiết bị",
+            value = result.deviceModel,
+            modifier = Modifier.weight(1f),
+        )
     }
+
+    result.fallbackReason?.let { reason ->
+        AppCallout(
+            title = "Fallback CPU",
+            body = reason,
+            containerColor = colors.warningContainer,
+            contentColor = colors.onWarningContainer,
+            icon = StudioIcons.InfoCircle,
+        )
+    }
+
+    // Collapsible technical specifications
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(AppShapes.control)
+            .clickable { showTechDetails = !showTechDetails }
+            .heightIn(min = 42.dp)
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        StudioMetricTile(
-            label = "Min / trung vị / max (ms)",
-            value = "${result.minMs} / ${result.medianLabel} / ${result.maxMs}",
-            modifier = Modifier.weight(1f),
+        Text(
+            text = "Thông số kỹ thuật",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.primary,
         )
-        StudioMetricTile(
-            label = "Ảnh đo",
-            value = "${result.imageWidth}×${result.imageHeight}",
-            modifier = Modifier.weight(1f),
+        Icon(
+            imageVector = StudioIcons.ChevronDown,
+            contentDescription = if (showTechDetails) "Thu gọn" else "Mở rộng",
+            tint = colors.primary,
+            modifier = Modifier
+                .size(18.dp)
+                .rotate(techChevron),
         )
     }
 
-    StudioKeyValueRow("Nhãn thiết bị/backend", result.deviceLabel)
-    StudioKeyValueRow("Fallback", result.fallbackReason ?: "Không")
-
-    if (result.actualBackend == RestorationEngine.Backend.GPU &&
-        scenario != BenchmarkScenario.HYBRID
+    AnimatedVisibility(
+        visible = showTechDetails,
+        enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+        exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
     ) {
-        val notice = when {
-            !result.partitionKnown ->
-                "Engine xác nhận GPU delegate khởi tạo thành công, nhưng probe native không " +
-                    "đo được phân vùng graph trên thiết bị này. Số đo này không khẳng định " +
-                    "Full GPU hay Hybrid; nhãn khẳng định chỉ xuất hiện khi engine trả " +
-                    "partitionKnown=true."
-            result.fullGpu ->
-                "Engine xác nhận toàn bộ op chạy GPU delegate (partitionKnown=true, " +
-                    "fullGpu=true)."
-            else ->
-                "Engine xác nhận phân vùng lai: ${result.partitionDetailLabel}. Đây là số " +
-                    "Hybrid thật của lần chạy GPU này; thẻ Hybrid chạy cùng cấu hình GPU và tự " +
-                    "phân loại kết quả tương tự."
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppKeyValueRow("Nhãn thiết bị/backend", result.deviceLabel)
+            AppKeyValueRow("Số lượt đo", "${result.measuredRuns} (+ ${result.warmupRuns} warm-up)")
+            AppKeyValueRow("Ảnh đo", "${result.imageWidth}×${result.imageHeight}")
+            AppKeyValueRow("Phân vùng GPU/CPU", result.partitionDetailLabel)
+            AppKeyValueRow("Fallback", result.fallbackReason ?: "Không")
+            AppKeyValueRow("Tổng thời gian chạy", "${result.totalElapsedMs} ms")
+
+            Text(
+                text = result.latencyLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+            )
+
+            if (result.isMultiPatch) {
+                AppCallout(
+                    body = "Ảnh nhiều patch (${result.imageWidth}×${result.imageHeight} > " +
+                        "${BenchmarkOutcome.PATCH_SIZE}×${BenchmarkOutcome.PATCH_SIZE}): " +
+                        "số liệu là end-to-end latency, không phải latency inference thuần.",
+                    containerColor = colors.surfaceElevated,
+                    contentColor = colors.textSecondary,
+                    icon = StudioIcons.InfoCircle,
+                )
+            }
+
+            if (result.actualBackend == RestorationEngine.Backend.GPU &&
+                scenario != BenchmarkScenario.HYBRID
+            ) {
+                val notice = when {
+                    !result.partitionKnown ->
+                        "Engine xác nhận GPU delegate khởi tạo thành công, nhưng probe native không " +
+                            "đo được phân vùng graph trên thiết bị này. Số đo này không khẳng định " +
+                            "Full GPU hay Hybrid; nhãn khẳng định chỉ xuất hiện khi engine trả " +
+                            "partitionKnown=true."
+                    result.fullGpu ->
+                        "Engine xác nhận toàn bộ op chạy GPU delegate (partitionKnown=true, " +
+                            "fullGpu=true)."
+                    else ->
+                        "Engine xác nhận phân vùng lai: ${result.partitionDetailLabel}. Đây là số " +
+                            "Hybrid thật của lần chạy GPU này; thẻ Hybrid chạy cùng cấu hình GPU và tự " +
+                            "phân loại kết quả tương tự."
+                }
+                AppCallout(
+                    body = notice,
+                    containerColor = colors.surfaceElevated,
+                    contentColor = colors.textSecondary,
+                    icon = StudioIcons.InfoCircle,
+                )
+            }
         }
-        StudioCallout(
-            body = notice,
-            containerColor = colorScheme.secondaryContainer,
-            contentColor = colorScheme.onSecondaryContainer,
-            borderColor = colorScheme.secondary.copy(alpha = 0.2f),
-        )
     }
-
-    Text(
-        text = "Tổng thời gian cả lần chạy (init + warm-up + đo): ${result.totalElapsedMs} ms",
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontFeatureSettings = "tnum",
-        ),
-        color = colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
-private fun HybridConclusionNotice(notice: String) {
-    StudioCallout(
-        title = "Kết luận Hybrid (từ số probe của lần đo này)",
-        body = notice,
-        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f),
-    )
-}
-
-@Composable
-private fun PendingNotice(reason: String) {
-    StudioCallout(
-        title = "PENDING — chưa có số liệu",
-        body = "Không điền số khi chưa xác minh trên cấu hình này.\nLý do: $reason",
-        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-        borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f),
-    )
-}
-
-@Composable
-private fun ErrorNotice(message: String) {
-    StudioCallout(
-        title = "LỖI",
-        body = message,
-        containerColor = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-    )
 }
 
 @Composable
 private fun ScenarioStatusBadge(status: ScenarioStatus) {
-    val colorScheme = MaterialTheme.colorScheme
+    val colors = AppTheme.colors
     val (text, container, content) = when (status) {
-        ScenarioStatus.IDLE -> Triple(
-            "CHƯA CHẠY",
-            colorScheme.surfaceContainerHigh,
-            colorScheme.onSurfaceVariant,
-        )
-        ScenarioStatus.RUNNING -> Triple(
-            "ĐANG CHẠY",
-            colorScheme.tertiaryContainer,
-            colorScheme.onTertiaryContainer,
-        )
-        ScenarioStatus.SUCCESS -> Triple(
-            "ĐÃ ĐO",
-            colorScheme.primaryContainer,
-            colorScheme.onPrimaryContainer,
-        )
-        ScenarioStatus.PENDING -> Triple(
-            "PENDING",
-            colorScheme.secondaryContainer,
-            colorScheme.onSecondaryContainer,
-        )
-        ScenarioStatus.ERROR -> Triple(
-            "LỖI",
-            colorScheme.errorContainer,
-            colorScheme.onErrorContainer,
-        )
+        ScenarioStatus.IDLE -> Triple("Chưa đo", colors.surfaceElevated, colors.textSecondary)
+        ScenarioStatus.RUNNING -> Triple("Đang chạy", colors.primarySubtle, colors.primary)
+        ScenarioStatus.SUCCESS -> Triple("Đã đo", colors.successContainer, colors.onSuccessContainer)
+        ScenarioStatus.PENDING -> Triple("Pending", colors.warningContainer, colors.onWarningContainer)
+        ScenarioStatus.ERROR -> Triple("Lỗi", colors.errorContainer, colors.onErrorContainer)
     }
-    StudioPillBadge(
+    ModelBadge(
         text = text,
         containerColor = container,
         contentColor = content,

@@ -32,29 +32,45 @@ object TestImageRepository {
 
     private val SUPPORTED_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp")
 
-    suspend fun list(context: Context): List<TestImage> = withContext(Dispatchers.IO) {
-        val assets = context.assets
-        assets.list(ASSET_DIR)
-            .orEmpty()
-            .filter { it.substringAfterLast('.', "").lowercase() in SUPPORTED_EXTENSIONS }
-            .sorted()
-            .mapNotNull { fileName -> readMetadata(assets, fileName) }
+    @Volatile
+    private var cachedList: List<TestImage>? = null
+    private val cachedThumbnails = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+
+    fun peekCached(): List<TestImage> = cachedList.orEmpty()
+
+    fun peekCachedThumbnail(assetPath: String): Bitmap? = cachedThumbnails[assetPath]
+
+    suspend fun list(context: Context): List<TestImage> {
+        cachedList?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val assets = context.assets
+            assets.list(ASSET_DIR)
+                .orEmpty()
+                .filter { it.substringAfterLast('.', "").lowercase() in SUPPORTED_EXTENSIONS }
+                .sorted()
+                .mapNotNull { fileName -> readMetadata(assets, fileName) }
+                .also { cachedList = it }
+        }
     }
 
     suspend fun load(context: Context, image: TestImage): Bitmap? = withContext(Dispatchers.IO) {
         context.assets.open(image.assetPath).use { BitmapFactory.decodeStream(it) }
     }
 
-    /** Giải mã thumbnail với `inSampleSize` để gallery nhẹ bộ nhớ. */
+    /** Giải mã thumbnail với `inSampleSize` để gallery nhẹ bộ nhớ và cache 5 ảnh mẫu nhỏ. */
     suspend fun loadThumbnail(
         context: Context,
         image: TestImage,
         targetPx: Int = 160,
-    ): Bitmap? = withContext(Dispatchers.IO) {
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sampleSizeFor(image.width, image.height, targetPx)
+    ): Bitmap? {
+        cachedThumbnails[image.assetPath]?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sampleSizeFor(image.width, image.height, targetPx)
+            }
+            context.assets.open(image.assetPath).use { BitmapFactory.decodeStream(it, null, options) }
+                ?.also { cachedThumbnails[image.assetPath] = it }
         }
-        context.assets.open(image.assetPath).use { BitmapFactory.decodeStream(it, null, options) }
     }
 
     internal fun sampleSizeFor(width: Int, height: Int, targetPx: Int): Int {

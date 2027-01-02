@@ -1,0 +1,161 @@
+package vn.tv3.instructir.ui.theme
+
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
+
+/**
+ * Semantic design tokens for the Premium Minimal AI Photo Editor theme.
+ * Components should read from [AppTheme.colors] or [androidx.compose.material3.MaterialTheme.colorScheme]
+ * instead of hardcoding colors.
+ */
+@Immutable
+data class AppColorPalette(
+    val background: Color,
+    val surface: Color,
+    val surfaceElevated: Color,
+    val surfaceSelected: Color,
+    val primary: Color,
+    val primaryButton: Color,
+    val onPrimaryButton: Color,
+    val primarySubtle: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textTertiary: Color,
+    val borderSubtle: Color,
+    val success: Color,
+    val successContainer: Color,
+    val onSuccessContainer: Color,
+    val error: Color,
+    val errorContainer: Color,
+    val onErrorContainer: Color,
+    val warning: Color,
+    val warningContainer: Color,
+    val onWarningContainer: Color,
+    val imageCanvas: Color,
+    val overlayScrim: Color,
+    val overlayContent: Color,
+)
+
+val DarkAppColors = AppColorPalette(
+    background = Color(0xFF0D0E12),
+    surface = Color(0xFF16181F),
+    surfaceElevated = Color(0xFF1E212B),
+    surfaceSelected = Color(0xFF272D48),
+    primary = Color(0xFF91A4FF),
+    primaryButton = Color(0xFF748BFA),
+    onPrimaryButton = Color(0xFF0B0E1D),
+    primarySubtle = Color(0x2691A4FF),
+    textPrimary = Color(0xFFF4F5F8),
+    textSecondary = Color(0xFFA1A6B5),
+    textTertiary = Color(0xFF797F90),
+    borderSubtle = Color(0xFF292D38),
+    success = Color(0xFF52C998),
+    successContainer = Color(0xFF142E25),
+    onSuccessContainer = Color(0xFF93E7C4),
+    error = Color(0xFFFF7474),
+    errorContainer = Color(0xFF33181C),
+    onErrorContainer = Color(0xFFFFB8B8),
+    warning = Color(0xFFF2B86B),
+    warningContainer = Color(0xFF2E2315),
+    onWarningContainer = Color(0xFFF9D59E),
+    imageCanvas = Color(0xFF090A0E),
+    overlayScrim = Color(0xBF0D0E12),
+    overlayContent = Color(0xFFF4F5F8),
+)
+
+val LightAppColors = AppColorPalette(
+    background = Color(0xFFF7F8FC),
+    surface = Color(0xFFFFFFFF),
+    surfaceElevated = Color(0xFFEFF1F7),
+    surfaceSelected = Color(0xFFE6EBFF),
+    primary = Color(0xFF5268DE),
+    primaryButton = Color(0xFF5268DE),
+    onPrimaryButton = Color(0xFFFFFFFF),
+    primarySubtle = Color(0x1A5268DE),
+    textPrimary = Color(0xFF171923),
+    textSecondary = Color(0xFF5F6575),
+    textTertiary = Color(0xFF83899B),
+    borderSubtle = Color(0xFFE6E8EF),
+    success = Color(0xFF189867),
+    successContainer = Color(0xFFE6F7F0),
+    onSuccessContainer = Color(0xFF0F593D),
+    error = Color(0xFFD63B3B),
+    errorContainer = Color(0xFFFDECEC),
+    onErrorContainer = Color(0xFF8C1D1D),
+    warning = Color(0xFFB56E12),
+    warningContainer = Color(0xFFFEF4E5),
+    onWarningContainer = Color(0xFF73450A),
+    imageCanvas = Color(0xFF12141B),
+    overlayScrim = Color(0xBF12141B),
+    overlayContent = Color(0xFFFFFFFF),
+)
+
+internal fun AppColorPalette.toMaterialColorScheme(isDark: Boolean): ColorScheme =
+    if (isDark) {
+        darkColorScheme(
+            primary = primary,
+            onPrimary = onPrimaryButton,
+            primaryContainer = surfaceSelected,
+            onPrimaryContainer = primary,
+            secondary = success,
+            onSecondary = Color(0xFF07261A),
+            secondaryContainer = successContainer,
+            onSecondaryContainer = onSuccessContainer,
+            tertiary = warning,
+            onTertiary = Color(0xFF2B1A05),
+            tertiaryContainer = warningContainer,
+            onTertiaryContainer = onWarningContainer,
+            error = error,
+            onError = Color(0xFF2D0A0A),
+            errorContainer = errorContainer,
+            onErrorContainer = onErrorContainer,
+            background = background,
+            onBackground = textPrimary,
+            surface = surface,
+            onSurface = textPrimary,
+            surfaceVariant = surfaceElevated,
+            onSurfaceVariant = textSecondary,
+            outline = borderSubtle,
+            outlineVariant = borderSubtle,
+            surfaceContainerLowest = imageCanvas,
+            surfaceContainerLow = surface,
+            surfaceContainer = surface,
+            surfaceContainerHigh = surfaceElevated,
+            surfaceContainerHighest = surfaceSelected,
+        )
+    } else {
+        lightColorScheme(
+            primary = primary,
+            onPrimary = onPrimaryButton,
+            primaryContainer = surfaceSelected,
+            onPrimaryContainer = primary,
+            secondary = success,
+            onSecondary = Color(0xFFFFFFFF),
+            secondaryContainer = successContainer,
+            onSecondaryContainer = onSuccessContainer,
+            tertiary = warning,
+            onTertiary = Color(0xFFFFFFFF),
+            tertiaryContainer = warningContainer,
+            onTertiaryContainer = onWarningContainer,
+            error = error,
+            onError = Color(0xFFFFFFFF),
+            errorContainer = errorContainer,
+            onErrorContainer = onErrorContainer,
+            background = background,
+            onBackground = textPrimary,
+            surface = surface,
+            onSurface = textPrimary,
+            surfaceVariant = surfaceElevated,
+            onSurfaceVariant = textSecondary,
+            outline = borderSubtle,
+            outlineVariant = borderSubtle,
+            surfaceContainerLowest = imageCanvas,
+            surfaceContainerLow = background,
+            surfaceContainer = surface,
+            surfaceContainerHigh = surfaceElevated,
+            surfaceContainerHighest = surfaceSelected,
+        )
+    }
